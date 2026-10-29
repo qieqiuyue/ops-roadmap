@@ -518,27 +518,25 @@ spec:
 Kubernetes 控制器的核心是 reconcile loop：观察当前状态，比较期望状态，然后做一次推进。如果失败，就把任务放回队列等待下一次重试。它不依赖一次事务完成所有事情，而是依赖最终一致性。
 
 ```mermaid
-flowchart LR
-    W["监听对象变化"]
-    K["生成对象 key"]
-    Q["限速队列"]
-    L["本地缓存读取"]
-    R["执行 reconcile"]
-    U["更新状态"]
-    E["失败重试"]
-
-    W --> K
-    K --> Q
-    Q --> L
-    L --> R
-    R --> U
-    R --> E
-    E --> Q
+flowchart TB
+    A["API Server"]
+    I["Informer 观察对象变化"]
+    H["事件回调：提取受影响对象的 key"]
+    Q["WorkQueue<br/>排队、去重、重试"]
+    W["Worker 取出 key"]
+    L["Lister 从本地缓存读当前对象"]
+    R["Reconcile<br/>比较期望与观察结果"]
+    A -->|"List / Watch"| I --> H --> Q --> W --> L --> R
+    R -->|"需要变更：API 写入"| A
+    R -->|"失败：延迟重试"| Q
+    R -->|"完成本轮"| Done["Done / 成功时 Forget 重试记录"]
 ```
 
 这解释了 Kubernetes 的很多行为：删除一个 Pod 后，如果它属于 ReplicaSet，ReplicaSet Controller 会发现副本数不足，再创建新 Pod；删除 Namespace 时并不是立即物理删除，而是打上删除时间戳和 finalizer，由 Namespace Controller 清理子资源后再完成删除。
 
 #### Informer Lister 和 WorkQueue
+
+<!-- diagram-source: 2022-01-04 课件，模块四 PDF 第 27、28 页；模块七 PDF 第 28、29 页为重复图，合并讲解。 -->
 
 控制器通常由以下几部分组成：
 
@@ -555,25 +553,49 @@ Informer 的机制可以理解为：
 ```mermaid
 flowchart TB
     A["API Server"]
-    R["Reflector"]
-    D["Delta FIFO"]
-    I["Informer"]
-    C["Indexer Cache"]
-    H["事件处理器"]
-    Q["WorkQueue"]
-    W["Worker"]
-
-    A --> R
-    R --> D
-    D --> I
-    I --> C
-    I --> H
-    H --> Q
-    Q --> W
-    W --> C
+    subgraph Shared["SharedInformer：维护本地对象视图"]
+        R["Reflector"]
+        D["DeltaFIFO<br/>待处理对象变化"]
+        P["处理 Delta"]
+        C["Indexer / ThreadSafeStore<br/>对象缓存与索引"]
+        H["事件通知分发"]
+        R -->|"1. 接收列表与变化"| D
+        D -->|"2. Pop"| P
+        P -->|"3. 更新缓存"| C
+        P -->|"4. 通知监听器"| H
+    end
+    subgraph Business["控制器业务逻辑"]
+        EH["Resource EventHandler"]
+        Q["WorkQueue<br/>待调谐对象 key"]
+        W["Worker / Reconcile"]
+        L["Lister"]
+        EH -->|"5. 入队 key"| Q
+        Q -->|"6. Get"| W
+        W -->|"7. 查询当前对象"| L
+    end
+    A -->|"List / Watch"| R
+    H --> EH
+    L -->|"8. 按 key 或索引读缓存"| C
+    W -->|"9. 通过客户端提交变更"| A
 ```
 
 优秀的控制器不会在事件回调里做复杂工作，而是把对象 key 放入队列。Worker 取 key 后再从缓存读取完整对象。这样可以减少重复事件、控制重试节奏，并避免每个控制器都高频打 API Server。
+
+#### 为什么需要两种队列和一个缓存
+
+| 部件 | 保存什么 | 谁消费 | 解决什么问题 |
+|---|---|---|---|
+| DeltaFIFO | 同一对象的待处理变化 | Informer 内部处理循环 | 将上游变化交给缓存更新与通知逻辑 |
+| Indexer / Store | 当前本地对象及索引 | Lister 等读取者 | 避免每次调谐都远程全量查询 |
+| WorkQueue | 通常是 `namespace/name` 等业务 key | 控制器 worker | 合并待处理工作、控制并发与失败重试 |
+
+以 Deployment 从 2 扩到 3 为例：更新事件先进入 Informer 并刷新缓存，再由回调把 Deployment 的 key 放进业务队列；worker 取出 key 后读取当前对象，决定如何调整 ReplicaSet。同一个 key 多次入队可能被合并，因此不能把 WorkQueue 当作必须逐条重放的审计日志。
+
+缓存可能暂时落后于 API Server，worker 读取时也可能已经看到比触发事件更新的对象。调谐应围绕当前观察结果编写，允许重入并保持幂等；写入遇到版本冲突时重新读取、重新计算。更新从缓存拿到的对象前应复制对象，不能直接修改共享缓存。
+
+启动 worker 前通常等待缓存同步；删除事件还可能携带 tombstone，应使用能处理删除通知的 key 提取方式。标准处理模式是在取出 key 后确保调用 `Done`，失败时按策略限速重试，成功时 `Forget` 清除重试记录。队列去重不意味着业务逻辑只执行一次。
+
+第一册的 Spec / Status 解释期望与观察的区别；这里的图进一步说明这些信息如何经由缓存和队列进入控制循环。
 
 控制器 worker 数量是有限的，reconcile 中的外部调用必须设置超时。曾经出现过 Endpoint Controller 因 HTTP client 没有 timeout，网络调用长期挂起，所有 worker 被占满后不再消费队列，Service 后端更新随之停摆的问题。自研控制器或 Operator 访问外部系统时，要给 API、云厂商、存储、网络设备调用设置明确超时，并把失败转成可重试错误。
 
@@ -754,26 +776,42 @@ Cloud Controller Manager 把云厂商相关逻辑从核心 controller manager �
 
 #### Leader Election
 
-Scheduler 和 Controller Manager 可以部署多个副本，但同一时间通常只能有一个 leader 执行写操作，否则多个副本同时 reconcile 可能互相打架。现代组件通常使用 Lease 进行选主；ConfigMap/Endpoints 锁属于历史实现，具体以组件版本为准。
+<!-- diagram-source: 2022-01-04 课件，模块七 PDF 第 38 页；将历史 Endpoint 锁改为常见 Lease 选主模型。 -->
+
+Scheduler 和 Controller Manager 通常部署多个副本，通过 leader election 选出执行主循环的实例。以下解释常见 client-go Lease 选主机制；具体组件的选主模式与参数以部署版本为准。它与 etcd Raft 的日志复制和多数派选举不是同一层机制。
 
 ```mermaid
 sequenceDiagram
-    participant C1 as controller 1
-    participant C2 as controller 2
-    participant A as API Server
-    participant L as Lease
-
-    C1->>A: 更新 holderIdentity
-    A->>L: 写入 leader 信息
-    C2->>A: 尝试获取锁
-    A-->>C2: 租约仍有效
-    C1->>A: 周期续约
-    C1-->>C1: 执行 reconcile
+    participant A as 实例 A：原 leader
+    participant API as API Server / Lease 对象
+    participant B as 实例 B：竞争者
+    A->>API: 周期更新 holderIdentity 与 renewTime
+    B->>API: 读取 Lease
+    API-->>B: 记录仍在更新
+    Note over B: 继续观察，不启动 leader 工作
+    A->>API: 尝试续约
+    Note over A,API: 网络故障，续约连续失败
+    Note over A: 超过 RenewDeadline，停止 leader 工作
+    B->>API: 再次读取 Lease
+    Note over B: 记录未变化，按本地观察时间等待租约窗口
+    B->>API: 携带 resourceVersion 竞争更新 holderIdentity
+    API-->>B: 更新成功
+    Note over B: 开始 leader 工作并持续续约
 ```
 
-这不是 etcd Raft 那样的投票选举，更像“抢一把锁”。leader 周期性更新 `renewTime`；如果超过租约未续约，其他实例就可以抢锁成为新 leader。它带来的价值是秒级接管，而不是等 Pod 在节点故障后经过分钟级驱逐和重建。
+| 参数或字段 | 用途 | 容易误解的地方 |
+|---|---|---|
+| `holderIdentity` | 标识当前持有者 | 不是 etcd Raft leader |
+| `renewTime` | 记录最近续约时间 | 不是由 API Server 自动删除锁的倒计时 |
+| `LeaseDuration` | 竞争者在记录不变时等待的租约窗口 | 不能只用不同主机的墙上时钟相减判断接管 |
+| `RenewDeadline` | leader 续约重试的时间窗口 | 失败后必须停止受 leader 身份保护的工作 |
+| `RetryPeriod` | 获取或续约的重试间隔 | 与租约有效期不是同一个值 |
 
-这里没有日志复制、法定多数或候选人投票。多个 scheduler 或 controller-manager 实例只是竞争更新同一个 Lease、Endpoint 或 ConfigMap，`holderIdentity` 表示当前持锁者，`leaseDurationSeconds` 和 `renewTime` 决定锁是否过期。常见租约窗口是十几秒量级，例如 leader 超过 15 秒没有续约，其他实例就可以通过一次成功的 update 接管。
+Lease 是通过 API 更新的对象，不是绑定到 etcd TTL 的临时 key。候选者竞争更新同一记录，由资源版本冲突约束谁成功；client-go 还使用本地观察时间判断记录是否持续不变，降低对各机器绝对时钟一致性的依赖。
+
+常见参数需要满足 `LeaseDuration > RenewDeadline > RetryPeriod`，不能把某个示例的 15 秒理解成固定接管 SLA。API 延迟、重试和进程调度都会影响接管耗时。Lease 选主本身不提供外部系统的 fencing 保证，自研控制器仍需处理旧实例停止、幂等写入和外部并发保护。
+
+排查时查看组件日志及 `kubectl -n kube-system get lease`，再检查实际锁对象的持有者和续约变化；自研控制器可能使用其他 namespace。参考：[client-go leader election 契约](https://pkg.go.dev/k8s.io/client-go/tools/leaderelection)。
 
 ### kubelet 如何管理节点和 Pod 生命周期
 
@@ -783,6 +821,10 @@ kubelet 运行在每个节点上，是 Pod 生命周期管理的执行者。它�
 
 1. 向 API Server 注册和上报节点状态。
 2. 监听分配到本节点的 Pod，并通过 CRI、CNI、CSI 把 Pod 真正运行起来。
+
+<!-- diagram-source: 2022-01-04 课件，模块七 PDF 第 40、42、43 页；按职责重组，省略历史 dockershim 架构。 -->
+
+下图是职责图。实线表示主要配置、动作与状态流，虚线表示协作依赖，不代表对应方法的精确调用栈，也不意味着所有 manager 都由 syncLoop 逐一启动。
 
 kubelet 内部包含多个 manager：
 
@@ -804,35 +846,54 @@ kubelet 内部包含多个 manager：
 ```mermaid
 flowchart TB
     A["API Server"]
-    L["syncLoop"]
-    W["PodWorker"]
-    P["ProbeManager"]
-    E["EvictionManager"]
-    V["VolumeManager"]
-    G["Image GC"]
-    S["StatusManager"]
-    R["CRI Runtime"]
-    C["cAdvisor"]
-    X["PLEG"]
-    API["Kubelet API"]
-    Cert["CertificateManager"]
-
-    A --> L
-    L --> W
-    L --> P
-    L --> E
-    L --> V
-    L --> G
-    W --> R
-    R --> X
-    X --> L
-    C --> L
-    S --> A
-    API --> L
-    Cert --> A
+    File["本地静态 Pod 清单"]
+    subgraph K["节点上的 kubelet"]
+        subgraph Sync["Pod 同步"]
+            L["syncLoop"]
+            W["PodWorkers"]
+            X["PLEG / 运行状态缓存"]
+            L --> W
+            X -->|"生命周期事件"| L
+        end
+        subgraph Managers["协作管理能力：并非串行执行步骤"]
+            P["ProbeManager"]
+            V["VolumeManager"]
+            E["EvictionManager / GC"]
+            S["StatusManager"]
+            C["cAdvisor / 资源统计"]
+        end
+        Node["节点注册 / Node 状态 / Lease 心跳"]
+        Access["Kubelet HTTPS API / 证书管理"]
+    end
+    R["CRI 容器运行时"]
+    A -->|"分配到本节点的 Pod"| L
+    File --> L
+    W -->|"CRI 动作"| R
+    R -->|"观察运行状态"| X
+    P -.->|"探针结果"| L
+    V -.->|"卷就绪条件"| W
+    E -.->|"驱逐与回收协作"| W
+    W -.->|"同步结果"| S
+    C -.->|"资源观测"| E
+    S -->|"Pod status"| A
+    Node -->|"节点状态与心跳"| A
+    Access -.->|"节点侧操作入口"| W
 ```
 
 Kubelet API 常见端口包括：`10250` 提供认证授权后的 HTTPS API，可用于日志、exec、metrics 等节点操作；`10255` 是历史 read-only 端口，生产应关闭或避免暴露；`10248` 常用于本地健康检查。`CertificateManager` 负责 kubelet 与控制面通信所需证书的轮转，证书异常会影响节点注册、状态上报和 kubelet API 安全访问。
+
+#### 节点注册 心跳和 Pod 状态分别回答什么
+
+| 信息 | 常见对象或路径 | 回答的问题 |
+|---|---|---|
+| 节点注册 | Node 对象 | 集群中有没有这个节点身份 |
+| 节点状态 | Node status / conditions / capacity / allocatable | 节点是否健康，有哪些可分配资源 |
+| 节点心跳 | `kube-node-lease` 中的 Lease | kubelet 是否仍能持续与 API Server 通信 |
+| Pod 状态 | Pod status | 某个 Pod 和容器当前启动、就绪或终止到哪一步 |
+
+节点心跳 Lease 用于存活检测，与上节控制组件争抢的选主 Lease 用途不同。Node 对象存在不代表节点仍健康；某个 Pod 不 Ready 也不等于整个 Node 不 Ready。
+
+节点异常时先看 `kubectl describe node <node>`，再看对应 Lease 和 kubelet 日志；单个 Pod 异常则优先看 Pod events、容器状态及探针。控制面保存的状态是最近上报结果，网络断开时不能当作节点此刻的实时测量。
 
 #### Pod 配置来源
 
@@ -845,6 +906,35 @@ kubelet 可以从三个来源接收 Pod 配置：
 | HTTP endpoint | 较少使用 可由外部系统提供清单 |
 
 无论来源如何，kubelet 都会把收到的 Pod 清单和本地运行状态进行比较，计算下一步 action：创建、更新、杀掉、重启或回写状态。
+
+#### kubelet 如何把配置与运行时状态组成同步闭环
+<!-- diagram-source: 2022-01-04 课件，模块七 PDF 第 41 页；保留配置与实际状态两条输入路径。 -->
+
+启动顺序描述一次创建过程；同步闭环还要处理容器退出、配置变化与重试。下面以传统 Generic PLEG 的 relist 路径解释反馈关系。
+
+```mermaid
+flowchart TB
+    Desired["API Server / 静态清单<br/>期望的 Pod 配置"]
+    Loop["syncLoop<br/>汇集配置、生命周期及其他同步触发"]
+    Workers["PodWorkers<br/>按 Pod 协调同步工作"]
+    Sync["syncPod 等同步逻辑<br/>比较配置与运行状态"]
+    Runtime["CRI Runtime<br/>sandbox 与容器"]
+    PLEG["Generic PLEG<br/>relist 并识别状态变化"]
+    Cache["Pod 运行状态缓存"]
+    Status["StatusManager"]
+    API["API Server 中的 Pod status"]
+    Desired --> Loop --> Workers --> Sync
+    Sync -->|"按需创建、停止、重启"| Runtime
+    Runtime -->|"查询实际状态"| PLEG
+    PLEG -->|"更新"| Cache
+    PLEG -->|"生命周期事件"| Loop
+    Cache -->|"读取观测结果"| Sync
+    Sync -->|"同步结果"| Status --> API
+```
+
+沿图走一遍容器意外退出：运行时中容器已经停止；PLEG 观察到变化，更新缓存并通知 syncLoop；PodWorker 再次同步该 Pod；同步逻辑结合期望配置、退出状态与重启策略决定是否重启；状态经 StatusManager 回报。不是每个事件都必然触发容器重启，也不是 API Server 逐条遥控节点执行动作。
+
+这张图中的缓存保存运行时状态，和控制器 Informer 的 API 对象缓存不是同一份缓存。前者用于节点执行反馈，后者用于控制面对象调谐。
 
 #### Pod 启动顺序
 
@@ -901,11 +991,15 @@ Pod 是一组容器的组合。Kubernetes 通常会先创建一个极小的 `pau
 
 #### PLEG 和节点规模
 
-PLEG 的全称是 Pod Lifecycle Event Generator。它会周期性从容器运行时 relist 当前节点上的 Pod 和容器状态，生成生命周期事件，再反馈给 kubelet。节点上 Pod 数过多、运行时响应慢或运行时卡死，都可能让 relist 超时，进而影响节点状态判断。
+PLEG 的全称是 Pod Lifecycle Event Generator。传统 Generic PLEG 会周期性从容器运行时 relist 当前节点上的 Pod 和容器状态，生成生命周期事件，再反馈给 kubelet。节点上 Pod 数过多、运行时响应慢或运行时卡死，都可能让 relist 超时，进而影响节点状态判断。
 
-PLEG 不是只看增量事件，它会反复向 CRI runtime 拉取当前节点所有 Pod 和容器状态。通常一次 relist 结束后很快进入下一轮；如果 runtime 不响应，或者单节点 Pod 数量过多导致 relist 时间过长，PLEG 事件就无法及时送回 kubelet。进一步传导后，kubelet 可能不能及时更新 Pod 生命周期和节点健康，控制面看到的就是节点异常甚至 NotReady。
+Generic PLEG 不只看增量事件，它会反复向 CRI runtime 拉取当前节点所有 Pod 和容器状态。通常一次 relist 结束后很快进入下一轮；如果 runtime 不响应，或者单节点 Pod 数量过多导致 relist 时间过长，PLEG 事件就无法及时送回 kubelet。进一步传导后，kubelet 可能不能及时更新 Pod 生命周期和节点健康，控制面看到的就是节点异常甚至 NotReady。
 
 这解释了为什么 Kubernetes 对单节点 Pod 数量需要有限制：不是进程理论上跑不了更多，而是 kubelet、runtime、PLEG、网络、日志、指标采集和 GC 都有规模成本。`PLEG is not healthy`、runtime latency 升高和 Node NotReady 往往要放在同一条链路里排查。
+
+事件式 PLEG 使用 CRI 容器事件帮助更新状态，减少对高频轮询的依赖；是否启用以及回退行为取决于 Kubernetes 版本、门控与运行时支持。因此上图中的 `relist` 是 Generic PLEG 路径，不应推广为所有集群唯一实现。排障时先确认实际模式，再结合运行时延迟、事件流与 relist 指标分析。
+
+参考：[从轮询切换到 CRI 事件更新](https://kubernetes.io/docs/tasks/administer-cluster/switch-to-evented-pleg/)。
 
 #### Pod 状态和重启
 
@@ -1030,26 +1124,31 @@ CRI 不负责镜像构建，也不负责 push 镜像。因此即使生产节点�
 
 #### Docker containerd 和 CRI-O
 
+<!-- diagram-source: 2022-01-04 课件，模块七 PDF 第 54 页；区分历史适配器与 containerd shim。 -->
+
 早期 kubelet 通过 dockershim 调 Docker daemon，再由 Docker 调 containerd 和 runc。containerd 直接实现 CRI 后，调用链缩短：
 
 ```mermaid
 flowchart TB
-    K1["kubelet"]
-    D1["dockershim"]
-    D2["dockerd"]
-    C1["containerd"]
-    R1["runc"]
-    K2["kubelet"]
-    C2["containerd CRI"]
-    R2["runc"]
-
-    K1 --> D1
-    D1 --> D2
-    D2 --> C1
-    C1 --> R1
-    K2 --> C2
-    C2 --> R2
+    subgraph Old["历史路径：内置 dockershim"]
+        K1["kubelet"] --> D1["dockershim<br/>CRI 到 Docker API 适配"]
+        D1 --> D2["dockerd<br/>Docker Engine"]
+        D2 --> C1["containerd"]
+        C1 --> S1["containerd shim"]
+        S1 --> R1["runc / OCI runtime"]
+    end
+    subgraph New["直接使用 containerd 的 CRI 路径"]
+        K2["kubelet"] -->|"CRI gRPC"| C2["containerd 的 CRI 实现<br/>镜像与容器管理"]
+        C2 --> S2["containerd shim"]
+        S2 --> R2["runc / OCI runtime"]
+    end
 ```
+
+内置 dockershim 已在 Kubernetes 1.24 移除，左侧仅用于理解历史架构。`dockershim` 负责 CRI 与 Docker API 的适配；`containerd shim` 是运行时进程管理链路中的组件，两者不是同一个东西。图中省略了具体 containerd 版本的插件拆分，runc 负责 OCI 容器创建等操作，并非长期运行的容器守护进程。
+
+右侧减少的是 Kubernetes 到容器执行之间的 Docker 适配链，不意味着不能运行 Docker 构建的兼容镜像，也不意味着 containerd 承担镜像构建工作。使用 Docker Engine 接入新集群时需另行评估外部适配方案，不能照搬左图配置。
+
+参考：[dockershim 移除的影响范围](https://kubernetes.io/docs/tasks/administer-cluster/migrating-from-dockershim/check-if-dockershim-removal-affects-you/)。
 
 Docker daemon 是完整产品，包含 Kubernetes 节点并不需要的能力。去掉 dockershim 后，节点运行时更轻，组件边界更清晰。生产切换运行时时，需要重点检查：
 
