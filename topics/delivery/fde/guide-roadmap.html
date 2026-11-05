@@ -1,0 +1,855 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>FDE 的一些理解 · Roadmap</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<script>
+  window.MathJax = {
+    tex: {inlineMath: [['$','$'], ['\\(','\\)']], displayMath: [['$$','$$'], ['\\[','\\]']]},
+    options: {skipHtmlTags: ['script','noscript','style','textarea','pre','code']},
+    startup: {typeset: false}
+  };
+</script>
+<script async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.9.0/build/styles/atom-one-dark.min.css">
+<script src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.9.0/build/highlight.min.js"></script>
+<script type="module">
+  import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.esm.min.mjs';
+  mermaid.initialize({startOnLoad:false, theme:'base', themeVariables:{
+    background:'#fffdf5', primaryColor:'#fff9d6', primaryBorderColor:'#1f2933',
+    primaryTextColor:'#1f2933', lineColor:'#1f2933', fontFamily:'inherit'}});
+  window.__mermaid = mermaid;
+</script>
+<style>
+  :root{
+    --bg:#fdf6e3; --ink:#1f2933; --muted:#6b6657;
+    --paper:#fffdf5; --line:#1f2933;
+    --todo:#cbd5e1; --doing:#facc15; --done:#22c55e;
+    --accent:#fbbf24;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--bg);color:var(--ink);
+    font-family:'Inter','PingFang SC','Microsoft YaHei',sans-serif;}
+  header{padding:32px 40px 16px;border-bottom:2px dashed var(--ink);
+    position:sticky;top:0;background:var(--bg);z-index:5;}
+  h1{margin:0 0 8px;font-size:28px;letter-spacing:1px}
+  .meta{display:flex;gap:24px;align-items:center;flex-wrap:wrap;font-size:13px;color:var(--muted)}
+  .progress{flex:1;min-width:220px;height:10px;background:#e7dfc7;
+    border:1px solid var(--ink);border-radius:6px;overflow:hidden}
+  .progress > span{display:block;height:100%;background:var(--done);width:0;transition:width .3s}
+  .legend{display:flex;gap:14px;align-items:center}
+  .dot{width:12px;height:12px;border-radius:50%;border:1px solid var(--ink);display:inline-block;vertical-align:middle;margin-right:4px}
+  .dot.todo{background:var(--todo)} .dot.doing{background:var(--doing)} .dot.done{background:var(--done)}
+  button.reset, a.back{background:var(--paper);border:1px solid var(--ink);
+    border-radius:6px;padding:6px 12px;cursor:pointer;font:inherit;text-decoration:none;color:var(--ink)}
+  button.reset:hover, a.back:hover{background:var(--accent)}
+  main{padding:32px 40px 80px;max-width:1280px;margin:0 auto}
+  .part{margin-bottom:48px;position:relative}
+  .part-head{display:flex;align-items:center;gap:14px;margin-bottom:18px}
+  .part-num{width:42px;height:42px;border-radius:50%;background:var(--ink);
+    color:var(--bg);display:flex;align-items:center;justify-content:center;
+    font-weight:700;font-size:18px;flex-shrink:0}
+  .part-title{font-size:20px;font-weight:600;margin:0}
+  .part-bar{flex:1;height:0;border-top:2px dashed var(--ink);opacity:.4}
+  .sections{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));
+    gap:14px;padding-left:56px}
+  .card{background:var(--paper);border:1.5px solid var(--ink);
+    border-radius:10px;padding:12px 14px;cursor:pointer;
+    box-shadow:3px 3px 0 var(--ink);transition:transform .12s,box-shadow .12s;
+    position:relative;display:flex;align-items:center;gap:10px;min-height:64px}
+  .card:hover{transform:translate(-1px,-1px);box-shadow:4px 4px 0 var(--ink)}
+  .card[data-status="doing"]{background:#fff9d6}
+  .card[data-status="done"]{background:#d9f7d9}
+  .card .status{width:18px;height:18px;border-radius:50%;border:1.5px solid var(--ink);
+    flex-shrink:0;background:var(--todo);cursor:pointer}
+  .card[data-status="doing"] .status{background:var(--doing)}
+  .card[data-status="done"] .status{background:var(--done)}
+  .card .ttl{font-size:13.5px;line-height:1.35;font-weight:500}
+  .card .badge{margin-left:auto;font-size:11px;color:var(--muted);
+    background:rgba(31,41,51,.05);border:1px solid rgba(31,41,51,.15);
+    padding:1px 7px;border-radius:10px;flex-shrink:0}
+  /* drawer 顶部胶囊条（1-2 排自动折行，每个胶囊不同色） */
+  .tags-bar{display:flex;flex-wrap:wrap;gap:7px 8px;padding:14px 24px 14px;
+    border-bottom:1px dashed var(--ink);background:#fffdf5;align-items:center}
+  .tags-bar .pill{font-size:12px;color:var(--ink);
+    border:1px solid var(--ink);padding:3px 10px;border-radius:14px;
+    white-space:nowrap;box-shadow:1.5px 1.5px 0 var(--ink);font-weight:500}
+  .tags-bar .pill.more{background:transparent;border-style:dashed;color:var(--muted);
+    box-shadow:none;cursor:help}
+  .tags-bar.empty{display:none}
+  .search input{padding:6px 10px;border:1px solid var(--ink);border-radius:6px;font:inherit;background:var(--paper)}
+  .drawer{position:fixed;top:0;right:0;width:var(--drawer-width,min(640px,92vw));height:100vh;
+    background:var(--paper);border-left:2px solid var(--ink);
+    max-width:calc(100vw - 28px);min-width:min(360px,92vw);
+    transform:translateX(100%);transition:transform .25s;z-index:20;
+    display:flex;flex-direction:column}
+  .drawer.open{transform:translateX(0)}
+  .drawer.resizing{transition:none}
+  .drawer-resizer{position:absolute;top:0;left:-10px;width:18px;height:100%;
+    cursor:ew-resize;touch-action:none;z-index:2;background:transparent}
+  .drawer-resizer::after{content:"";position:absolute;top:0;bottom:0;left:8px;width:3px;
+    background:transparent;border-left:1px dashed rgba(31,41,51,.5);border-right:1px dashed rgba(31,41,51,.25)}
+  .drawer.open .drawer-resizer:hover::after,.drawer.open .drawer-resizer:focus-visible::after,
+  .drawer.resizing .drawer-resizer::after{background:var(--accent);border-color:var(--ink)}
+  body.drawer-resizing{cursor:ew-resize;user-select:none}
+  .drawer header{position:sticky;top:0;display:flex;align-items:center;
+    gap:12px;padding:16px 20px;border-bottom:1px solid var(--ink);background:var(--paper)}
+  .drawer h2{margin:0;font-size:17px;flex:1}
+  .drawer .body{padding:18px 24px;overflow:auto;flex:1;line-height:1.7;font-size:14.5px}
+  .drawer .body pre{background:#1a1d23;color:#eee;padding:12px;border-radius:6px;overflow:auto}
+  .drawer .body code{font-family:'JetBrains Mono','Menlo',monospace;font-size:13px}
+  .drawer .body :not(pre) > code{background:#f1ead0;padding:2px 5px;border-radius:3px}
+  .drawer .body .mermaid{background:var(--paper);border:1.5px solid var(--ink);
+    border-radius:8px;padding:14px;margin:10px 0;box-shadow:3px 3px 0 var(--ink);
+    overflow:auto;text-align:center;cursor:zoom-in}
+  .drawer .body .mermaid svg{max-width:100%;height:auto}
+  .drawer .body h1,.drawer .body h2,.drawer .body h3,.drawer .body h4{margin:1.2em 0 .4em}
+  .drawer .body table{border-collapse:collapse;margin:8px 0}
+  .drawer .body th,.drawer .body td{border:1px solid #c8c0a4;padding:5px 9px}
+  .drawer .toggle-group{display:flex;gap:6px}
+  .drawer .toggle-group button{padding:4px 10px;border:1px solid var(--ink);
+    background:transparent;border-radius:5px;font:inherit;cursor:pointer;font-size:12px}
+  .drawer .toggle-group button.active{background:var(--ink);color:var(--bg)}
+  .drawer .edit-only{display:none !important}
+  .drawer.editable .edit-only{display:inline-flex !important}
+  .drawer.editable .edit-actions.edit-only{display:none !important}
+  .drawer.editable.editing .edit-btn{display:none !important}
+  .drawer .edit-btn,.drawer .save,.drawer .cancel{padding:4px 10px;border:1px solid var(--ink);
+    background:var(--paper);border-radius:5px;font:inherit;cursor:pointer;font-size:12px;color:var(--ink)}
+  .drawer .edit-btn:hover,.drawer .save:hover,.drawer .cancel:hover{background:var(--accent)}
+  .drawer.editing .body{display:none}
+  .drawer .edit-actions{grid-template-columns:1fr auto auto;gap:8px;
+    padding:12px 24px;border-bottom:1px dashed var(--ink);background:#fffdf5;align-items:center}
+  .drawer.editable.editing .edit-actions{display:grid !important}
+  .drawer .edit-title{grid-column:1 / -1;padding:8px 10px;border:1px solid var(--ink);
+    border-radius:6px;background:var(--paper);font:inherit;font-size:14px}
+  .drawer .editor-body{display:none;width:calc(100% - 48px);min-height:45vh;margin:18px 24px;
+    padding:12px;border:1px solid var(--ink);border-radius:8px;background:#fffdf5;color:var(--ink);
+    font:13px/1.65 'JetBrains Mono','Menlo',monospace;resize:vertical}
+  .drawer.editing .editor-body{display:block !important}
+  .drawer .save-state{font-size:12px;color:var(--muted);align-self:center}
+  .drawer .close{background:transparent;border:none;font-size:22px;cursor:pointer;line-height:1;padding:0 4px}
+  .drawer .nav-hint{display:flex;align-items:center;gap:6px;padding:7px 24px;
+    font-size:11.5px;color:var(--muted);background:#fffdf5;border-bottom:1px dashed var(--ink)}
+  .drawer .nav-hint kbd{font-family:inherit;font-size:11px;line-height:1.5;padding:0 5px;
+    border:1px solid var(--ink);border-radius:4px;background:var(--paper);box-shadow:1px 1px 0 var(--ink)}
+  .backdrop{position:fixed;inset:0;background:rgba(31,41,51,.35);z-index:15;display:none}
+  .backdrop.open{display:block}
+  .diagram-backdrop{position:fixed;inset:0;background:rgba(31,41,51,.55);z-index:35;display:none}
+  .diagram-backdrop.open{display:block}
+  .diagram-modal{position:fixed;inset:clamp(10px,3vmin,28px);background:var(--paper);
+    border:2px solid var(--ink);border-radius:10px;box-shadow:6px 6px 0 var(--ink);
+    z-index:40;display:none;flex-direction:column;overflow:hidden}
+  .diagram-modal.open{display:flex}
+  .diagram-modal header{position:static;display:flex;align-items:center;gap:12px;
+    padding:12px 16px;border-bottom:1px solid var(--ink);background:var(--paper)}
+  .diagram-modal header strong{font-size:15px;flex:1}
+  .diagram-controls{display:flex;align-items:center;gap:6px}
+  .diagram-controls button{width:30px;height:30px;border:1px solid var(--ink);
+    border-radius:6px;background:var(--paper);font:inherit;line-height:1;cursor:pointer}
+  .diagram-controls button:hover{background:var(--accent)}
+  .diagram-zoom{min-width:44px;text-align:center;font-size:12px;color:var(--muted)}
+  .diagram-close{background:transparent;border:none;font-size:24px;cursor:pointer;line-height:1;padding:0 4px}
+  .diagram-body{overflow:auto;flex:1;background:#fffdf5;color:var(--ink)}
+  .diagram-canvas{min-width:100%;min-height:100%;display:flex;align-items:center;justify-content:center}
+  .diagram-inner{transform-origin:center center}
+  .diagram-inner .mermaid{display:block;margin:0;padding:0;background:transparent;
+    border:0;box-shadow:none;text-align:center;cursor:default;color:var(--ink)}
+  .diagram-inner .mermaid svg{display:block;max-width:none !important;height:auto !important}
+  .hidden{display:none !important}
+  @media (max-width:640px){
+    main{padding:18px}
+    .sections{padding-left:0;grid-template-columns:1fr}
+    header{padding:18px 20px 12px}
+    .drawer{width:100vw;max-width:100vw;min-width:0;border-left:0}
+    .drawer-resizer{display:none}
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>FDE 的一些理解</h1>
+  <div class="meta">
+    <a class="back" href="../../../index.html">← 返回总览</a>
+    <div class="legend">
+      <span><span class="dot todo"></span>待学</span>
+      <span><span class="dot doing"></span>在学</span>
+      <span><span class="dot done"></span>已学</span>
+    </div>
+    <div class="progress" title="学习进度"><span id="bar"></span></div>
+    <span id="progress-text">0 / 0</span>
+    <span class="search"><input id="search" type="search" placeholder="搜索小节…"></span>
+    <button class="reset" id="reset">重置进度</button>
+  </div>
+</header>
+<main id="roadmap"></main>
+
+<div class="backdrop" id="backdrop"></div>
+<aside class="drawer" id="drawer">
+  <div class="drawer-resizer" id="drawer-resizer" role="separator" aria-orientation="vertical"
+    aria-label="调整笔记面板宽度" aria-valuemin="360" tabindex="0"></div>
+  <header>
+    <h2 id="d-title"></h2>
+    <div class="toggle-group" data-role="status">
+      <button data-status="todo">待学</button>
+      <button data-status="doing">在学</button>
+      <button data-status="done">已学</button>
+    </div>
+    <button class="edit-btn edit-only" id="edit-section">编辑</button>
+    <button class="close" id="d-close">×</button>
+  </header>
+  <div class="nav-hint"><kbd>←</kbd><kbd>→</kbd> 切换小节</div>
+  <div class="tags-bar empty" id="d-tags"></div>
+  <div class="edit-actions edit-only" id="edit-actions">
+    <input class="edit-title" id="edit-title" type="text" aria-label="小节标题">
+    <button class="save" id="save-section">保存</button>
+    <button class="cancel" id="cancel-edit">取消</button>
+    <span class="save-state" id="save-state"></span>
+  </div>
+  <div class="body" id="d-body"></div>
+  <textarea class="editor-body" id="edit-content" spellcheck="false" aria-label="小节内容"></textarea>
+</aside>
+<div class="diagram-backdrop" id="diagram-backdrop"></div>
+<section class="diagram-modal" id="diagram-modal" role="dialog" aria-modal="true" aria-label="放大图表">
+  <header>
+    <strong>Mermaid 图表</strong>
+    <div class="diagram-controls" aria-label="图表缩放">
+      <button id="diagram-zoom-out" title="缩小">-</button>
+      <span class="diagram-zoom" id="diagram-zoom">100%</span>
+      <button id="diagram-zoom-in" title="放大">+</button>
+    </div>
+    <button class="diagram-close" id="diagram-close" title="关闭">×</button>
+  </header>
+  <div class="diagram-body" id="diagram-body">
+    <div class="diagram-canvas" id="diagram-canvas">
+      <div class="diagram-inner" id="diagram-inner"></div>
+    </div>
+  </div>
+</section>
+
+<script id="data" type="application/json">{"title": "FDE 的一些理解", "intro": "", "parts": [{"title": "对 FDE 的理解", "sections": [{"title": "从客户问题走到可运行的产品能力", "content": "FDE（Forward Deployed Engineer，前线部署工程师）的工作，可以理解为：深入客户的业务现场，把含糊的诉求转成可实施、可验证、可持续运行的软件能力，再把现场经验反馈到产品中。本文侧重产品方参与企业 AI / Agent 交付的场景，以工作判断组织内容，不限定某家公司的岗位分工。\n\n- 理解问题：客户要改善哪条业务流程，当前如何完成，真正的瓶颈在哪里。\n- 完成工程：能阅读和修改产品代码，完成数据适配、系统集成、必要扩展和问题排查。\n- 验证结果：既检查软件是否按约定工作，也观察用户是否采用，以及业务目标是否得到改善。\n- 形成积累：将客户配置、行业模板和通用产品改进区分开，让后续交付有可复用的基础。\n- 贴近现场意味着接触真实用户、数据和约束，不宜用是否长期驻场判断一个人是不是 FDE。\n\n例如客户提出“做一个会员运营助手”，需要先弄清运营人员如何选人群、如何决定发券、怎样判断效果，再决定产品需要补哪些能力。能回答问题的演示只是其中一个阶段。", "subs": ["理解问题：客户要改善哪条业务流程，当前如何完成，真正的瓶颈在哪里", "完成工程：能阅读和修改产品代码，完成数据适配、系统集成、必要扩展和问题排查", "验证结果：既检查软件是否按约定工作，也观察用户是否采用，以及业务目标是否得到改善", "形成积累：将客户配置、行业模板和通用产品改进区分开，让后续交付有可复用的基础", "贴近现场意味着接触真实用户、数据和约束"]}, {"title": "与相邻角色协作并明确责任", "content": "角色名称会随组织变化，项目开始时应明确谁决策、谁实施、谁验收和谁接手维护。不能把整个交付链路都模糊地归给一个 FDE。\n\n| 协作对象 | 需要共同明确的事项 |\n| --- | --- |\n| 产品与研发 | 标准产品边界、扩展方式、缺陷修复、通用能力的合入与维护 |\n| 售前与解决方案 | 已经向客户承诺什么、方案假设是什么、哪些能力尚未验证 |\n| 客户业务方 | 流程事实、指标定义、使用反馈和业务验收 |\n| 客户 IT 与安全团队 | 接入条件、身份权限、部署资源、数据边界和运行责任 |\n| 实施与客户成功 | 推广培训、日常支持、交接条件和后续反馈渠道 |\n\nFDE 要推动问题解决，但不意味着独自承担销售承诺、客户业务决策和所有生产运维。对交付结果负责，也需要明确客户提供数据、开放接口和安排人员的责任。\n\n区分工作方式时，优先看是否参与问题定义、是否承担工程实现、是否形成产品反馈。仅凭“按人天收费”或“做定制开发”，无法判断工作的实际性质。", "subs": []}]}, {"title": "进场与问题判断", "sections": [{"title": "先还原工作流，再判断项目是否值得做", "content": "进场首先要建立对现状的共同认识。管理者描述的目标、一线用户的日常操作和系统中的实际记录，可能是三个不同的视角。\n\n- 找到真正的使用者，观察一项任务从输入到结果的完整过程，记录人工判断和系统切换的位置。\n- 分别了解决策人、使用者、IT、安全及数据负责人的诉求，确认谁有权解决阻塞事项。\n- 把访谈结论区分为事实、观点、假设和待确认事项，保留来源；有冲突时用数据与实际行为交叉核对。\n- 判断业务价值、技术可行性、产品适配程度和交付条件，不因客户提出“想用 AI”就默认需要 Agent。\n- 优先验证高风险假设，例如数据是否存在、接口是否开放、关键动作是否允许执行。\n\n例如运营人员说“选人群要半天”，应拆开看时间花在导出数据、核对口径、等待审批，还是分析判断。不同瓶颈对应不同方案，固定规则或普通自动化也可能已经足够。\n\n进场阶段应留下工作流、关键参与者及阻塞事项清单。对于尚未验证的依赖，明确验证人和期限；如果关键数据长期不可获得，应调整范围或暂停对应目标。", "subs": ["找到真正的使用者", "分别了解决策人、使用者、IT、安全及数据负责人的诉求", "把访谈结论区分为事实、观点、假设和待确认事项", "判断业务价值、技术可行性、产品适配程度和交付条件", "优先验证高风险假设"]}]}, {"title": "目标与范围", "sections": [{"title": "把成功标准写成可以核对的约定", "content": "目标需要从一句愿望变成可验证的交付约定。只写“提高效率”“提升复购率”，很难指导实现，也容易在验收时产生分歧。\n\n- 明确目标任务、使用人群和适用范围，记录当前基线及其测量方式。\n- 区分业务目标、系统质量门槛和用户采用指标，避免用一个数字代表所有成功条件。\n- 对需求按价值、成本、依赖和风险排序，明确本期做、延后做和不做的事项。\n- 在工作说明书（SOW）中记录交付物、里程碑、验收方法、双方责任和变更方式。\n- 写清验收所需的数据、环境与观察窗口，以及客户未能提供条件时怎样处理。\n\n例如“缩短人群分析耗时”，应约定从何时开始计时、是否包含人工审核、比较哪些任务、结果准确性如何检查。速度提升不能通过省略必要核对来获得。\n\n业务收益往往还受到活动策略、季节和客户执行情况影响。可以承诺的工程行为与需要共同验证的业务结果，应分开记录，不能把所有外部影响都算成系统责任。", "subs": ["明确目标任务、使用人群和适用范围", "区分业务目标、系统质量门槛和用户采用指标", "对需求按价值、成本、依赖和风险排序", "在工作说明书（SOW）中记录交付物、里程碑、验收方法、双方责任和变更方式", "写清验收所需的数据、环境与观察窗口"]}]}, {"title": "数据与业务语义", "sections": [{"title": "先确认数据可信，再让系统解释业务", "content": "数据能导入不代表可以直接用于决策。字段含义、覆盖范围、更新时间和实体身份都会影响结果；模型无法自动消除这些不确定性。\n\n- 做数据剖析：检查字段分布、缺失、重复、异常值和时间覆盖范围，抽样核对原始记录。\n- 保留原始数据与处理记录；清洗、隔离和字段映射应能追溯，重复导入不得重复累计。\n- 合并跨系统身份时，记录匹配依据、冲突和置信度；低置信度匹配需要人工确认或保持分离。\n- 对账不能只比较总行数，还要核对关键金额、状态分布、时间范围和异常记录。\n- 把缺失、未知和零区分开；没有某个月的数据，不能解释为该月没有消费。\n\n例如 CRM 和 POS 中会员 ID 不一致，手机号也可能缺失或被多人共用。仅按手机号强制合并，会让人群分析和后续发券同时出错。需要明确匹配规则，并保留原系统 ID 与主实体的映射。\n\n数据处理的验收应包括正常样本、异常样本、重复导入和对账结果。清洗后的数据及其规则本身就是交付物，不应被当成天然具备的输入条件。", "subs": ["做数据剖析：检查字段分布、缺失、重复、异常值和时间覆盖范围，抽样核对原始记录", "保留原始数据与处理记录", "合并跨系统身份时", "对账不能只比较总行数", "把缺失、未知和零区分开"]}, {"title": "把业务对象和指标口径变成可执行定义", "content": "业务建模要让客户、程序和模型使用相容的概念。可以从对象、关系、动作与约束入手；是否采用完整本体平台，取决于复杂度和产品基础。\n\n- 对象：会员、订单、门店、优惠券等实体，具有稳定身份和明确属性。\n- 关系：会员拥有订单、订单归属门店等连接，需要说明来源及更新规则。\n- 动作：发券、打标签等操作，需要定义输入、权限、前置条件和执行后状态。\n- 指标：明确分子、分母、时间窗口、剔除条件、数据来源和负责人，必要时保留版本。\n- 术语：保留客户别名及歧义，遇到无法确定的口径时先澄清，而不是替客户猜测。\n\n例如“复购率”可以有不同定义。下面仅是一个需要双方确认的示例，不能直接套用到所有业务：\n\n> 在约定自然月内，有至少两笔有效订单的去重会员数 ÷ 至少有一笔有效订单的去重会员数。有效订单排除取消及全额退款订单，分母为零时返回不可计算。\n\n确认后应把口径落实到 SQL、表达式或指标服务，并测试退款、跨月和零分母等边界。模型负责选择和解释口径，确定性计算由程序完成；不能靠修改提示词掩盖计算错误。", "subs": ["对象：会员、订单、门店、优惠券等实体，具有稳定身份和明确属性", "关系：会员拥有订单、订单归属门店等连接，需要说明来源及更新规则", "动作：发券、打标签等操作，需要定义输入、权限、前置条件和执行后状态", "指标：明确分子、分母、时间窗口、剔除条件、数据来源和负责人，必要时保留版本", "术语：保留客户别名及歧义，遇到无法确定的口径时先澄清，而不是替客户猜测"]}]}, {"title": "系统集成与开发", "sections": [{"title": "用一条真实链路验证产品与客户环境的差距", "content": "集成工作要把架构图上的连线落实为实际契约。标准产品已有的功能、可以配置的差异、必须开发的扩展，应先逐项核对。\n\n- 为接口记录负责人、认证方式、网络条件、输入输出、错误码、限流和版本约束。\n- 尽早打通一条范围很小的端到端链路，验证真实身份、真实字段和实际环境限制。\n- 优先使用产品提供的扩展点；确需修改核心逻辑时，说明影响范围、回归要求和后续升级方式。\n- 客户专属逻辑尽量隔离在配置、适配器或扩展模块中，避免复制一套无法跟随主线升级的产品。\n- 对超时、部分失败、重复请求和状态不一致设计恢复方式，不能只验证一次成功调用。\n\n例如第一版可先完成“查询指定时间段会员消费 → 按确认口径分析 → 输出建议与依据”，再接入发券。范围可以窄，但输入、计算和输出应贯通，不能用固定结果代替待开发的关键能力。\n\nMock 适合开发与故障模拟；通过 Mock 验收只说明模拟契约下的行为成立。客户接口、网络和权限还需在对应环境验证，并明确记录未验证项。", "subs": ["为接口记录负责人、认证方式、网络条件、输入输出、错误码、限流和版本约束", "尽早打通一条范围很小的端到端链路", "优先使用产品提供的扩展点", "客户专属逻辑尽量隔离在配置、适配器或扩展模块中", "对超时、部分失败、重复请求和状态不一致设计恢复方式"]}]}, {"title": "AI 效果与评估", "sections": [{"title": "从失败样本出发调优，并验证没有损坏已有能力", "content": "AI 系统的质量需要用任务证据判断。回答流畅、模型接口可调用，均不足以证明它能稳定完成客户任务。\n\n- 先建立基线：记录产品版本、模型配置、输入数据、任务结果、耗时和成本。\n- 准备核心任务、异常边界和安全对抗用例，让客户参与确认业务答案与验收标准。\n- 除最终答案外，还要检查目标理解、指标选择、工具参数、执行结果与解释依据。\n- 从失败轨迹区分数据错误、口径错误、工具故障和模型判断问题，再选择修改位置。\n- 调整提示词、上下文、工具说明或执行机制后，做前后对比，并在未参与调试的保留集上验证。\n- 对波动明显的关键任务重复运行；回归已有功能，不能用平均分提高掩盖越权或重复执行。\n\n例如模型选错了“复购率”定义，应检查术语和指标选择；如果选对指标但 SQL 算错了，应修正计算逻辑；如果工具请求超时，应检查调用链与恢复策略。\n\nAgent 执行机制负责组织工具调用、状态、重试和停止条件；评测机制负责运行用例、断言和比较版本。二者需要配合，搭好评测平台并不等于已经改善业务任务效果。\n\n调优是否保留，应同时看任务质量、时延、成本和安全门槛。涉及权限及业务约束的确定性校验应由程序执行，不能交给模型自行承诺遵守。", "subs": ["先建立基线：记录产品版本、模型配置、输入数据、任务结果、耗时和成本", "准备核心任务、异常边界和安全对抗用例", "除最终答案外", "从失败轨迹区分数据错误、口径错误、工具故障和模型判断问题", "调整提示词、上下文、工具说明或执行机制后", "对波动明显的关键任务重复运行"]}]}, {"title": "安全与执行边界", "sections": [{"title": "从只读分析到执行动作，需要额外的工程条件", "content": "建议错误与执行错误的影响不同。能生成正确建议，不意味着系统已经具备执行发券、更新客户数据等动作的条件。\n\n- 画清数据流，确认模型、日志、评测和第三方服务分别能接触哪些数据。\n- 身份及权限由服务端校验；直接调用工具也不能绕过用户的数据范围和动作限制。\n- 人工确认必须绑定具体对象、参数、版本与有效期；确认后参数发生变化，需要重新确认。\n- 使用幂等标识防止重复执行，并通过下游状态查询核对结果。\n- 请求超时应视为结果未知，先查询再决定是否重试，不能直接宣布失败或重复发送。\n- 区分撤销、补偿与无法恢复的动作。回滚应用版本不能自动撤回已经发出的优惠券。\n\n```mermaid\nflowchart LR\n    A[业务请求] --> B[生成动作草案]\n    B --> C[校验权限与参数]\n    C --> D{是否需要确认}\n    D -->|需要| E[人工确认具体动作]\n    D -->|不需要| F[幂等执行]\n    E --> F\n    F --> G[查询并核对状态]\n    G --> H[记录证据与返回结果]\n```\n\n上图是允许执行时的主链路。权限不足、确认过期、参数冲突等情况应停止或重新请求确认；执行结果未知时应保留待核对状态，并提供人工处理入口。\n\n逐步放权需要结合任务可靠性、动作风险、影响范围和恢复能力。用户愿意采纳建议只是参考信号，不能单独作为允许自动执行的依据。", "subs": ["画清数据流，确认模型、日志、评测和第三方服务分别能接触哪些数据", "身份及权限由服务端校验", "人工确认必须绑定具体对象、参数、版本与有效期", "使用幂等标识防止重复执行", "请求超时应视为结果未知", "区分撤销、补偿与无法恢复的动作"]}]}, {"title": "上线与持续运行", "sections": [{"title": "把可以演示的系统变成有人接得住的服务", "content": "上线准备应从项目早期持续进行。到最后才检查身份、网络、监控和恢复能力，容易发现架构上无法临时补齐的问题。\n\n- 部署：明确环境、依赖、配置、密钥管理、资源需求和版本升级方式。\n- 观测：关联用户请求、模型调用、工具调用、人工确认及执行状态，同时控制敏感内容记录范围。\n- 容量：检查并发、限流、超时、队列积压和依赖故障下的行为，不能只看单请求耗时。\n- 灰度：限定用户、场景和动作范围，事先约定停止条件、回退步骤及恢复后的核对方式。\n- 成本：按成功完成的业务任务观察总成本，计入重试、上下文、工具和基础资源开销。\n- 交接：明确负责人、告警接收、排障手册、升级路径和客户自行维护的范围。\n\n例如模型服务不可用时，系统应明确提示当前限制、停止依赖模型判断的新动作，并允许查询已提交动作的状态。不能把执行过但响应丢失的请求重新当成新任务处理。\n\n上线验收要检查实际证据：故障是否能被发现，值班人员能否按手册恢复，恢复后能否核对数据。配置了监控或写了预案，都不等于已经验证有效。", "subs": ["部署：明确环境、依赖、配置、密钥管理、资源需求和版本升级方式", "观测：关联用户请求、模型调用、工具调用、人工确认及执行状态，同时控制敏感内容记录范围", "容量：检查并发、限流、超时、队列积压和依赖故障下的行为，不能只看单请求耗时", "灰度：限定用户、场景和动作范围，事先约定停止条件、回退步骤及恢复后的核对方式", "成本：按成功完成的业务任务观察总成本，计入重试、上下文、工具和基础资源开销", "交接：明确负责人、告警接收、排障手册、升级路径和客户自行维护的范围"]}]}, {"title": "变更与客户协作", "sections": [{"title": "让每次变化都有明确代价和重新确认的标准", "content": "客户会随着试用调整认识，也可能更换负责人。变更需要被识别和评估，不能仅靠口头沟通不断累加到原计划里。\n\n- 保持短周期演示，展示真实数据下的成功、失败和限制，尽早暴露理解偏差。\n- 记录反馈的提出人、业务原因、优先级和决策状态，避免不同意见被误当成已确认需求。\n- 区分缺陷修复、原范围内调整和新增能力；分别评估成本、依赖、风险及验收影响。\n- 对新增范围提供可比较的方案，例如缩减其他功能、分期交付或调整时间，而不是只有接受或拒绝。\n- 决策人变化时，重新核对目标、权限、验收标准及原有约定，不默认新意见覆盖全部历史决策。\n\n例如“从推荐发券改成自动发券”，增加了动作权限、确认策略、幂等、审计和恢复要求。这是交付范围的变化，不能只按新增一个 API 估算工作量。\n\n变更确认后，应同步范围说明、计划、评估集和上线条件，并保存决策依据。沟通是否有效，要看双方能否说出同一套目标、取舍及下一步行动。", "subs": ["保持短周期演示", "记录反馈的提出人、业务原因、优先级和决策状态", "区分缺陷修复、原范围内调整和新增能力", "对新增范围提供可比较的方案", "决策人变化时"]}]}, {"title": "验收与价值验证", "sections": [{"title": "分别检查系统质量、用户采用和业务结果", "content": "验收需要多层证据。三层结果可以相互解释，但不能相互替代；系统质量达标后，仍可能因为流程和使用方式没有改变而看不到业务收益。\n\n| 层次 | 观察内容 | 常见误判 |\n| --- | --- | --- |\n| 系统质量 | 核心任务通过情况、权限边界、时延、稳定性、恢复能力 | 只看答案评分，不检查实际动作状态 |\n| 用户采用 | 活跃使用、任务完成、人工修改、拒绝理由、额外操作负担 | 登录过或点过同意，就算持续采用 |\n| 业务结果 | 时间节省、错误减少、收入或成本变化及测量条件 | 把同期增长全部归因于 AI |\n\n- 在试点前约定基线、观察周期、样本范围、分组方法及数据来源，避免事后选择有利口径。\n- 检查活动、季节、用户差异和数据延迟等影响；只有满足相应分析前提，才能讨论增量归因。\n- 效果不明确时，说明已验证的部分、未解决问题与后续观察条件，不用单次演示替代证据。\n- 验收材料应能关联到版本、用例、运行记录、交付清单和已知限制。\n\n例如试点期间复购率上升，同时客户加大了优惠力度，不能仅凭前后变化宣称 Agent 带来了全部增量。可以先确认分析效率、动作正确性和实际使用情况，再按约定设计验证业务影响。\n\n沙盘、Mock 和模拟试点可以训练验证方法，其结果必须标注为模拟证据，不能写成真实客户收益。", "subs": ["在试点前约定基线、观察周期、样本范围、分组方法及数据来源", "检查活动、季节、用户差异和数据延迟等影响", "效果不明确时", "验收材料应能关联到版本、用例、运行记录、交付清单和已知限制"]}]}, {"title": "复盘与产品沉淀", "sections": [{"title": "把现场经验变成可维护的资产", "content": "复盘应回答哪些问题已经解决、哪些仍依赖人工，以及下一次交付可以少做什么。仅保存项目代码和汇报材料，不足以实现复用。\n\n- 客户专属资产：术语、身份映射、指标口径和权限配置，明确归属、访问范围及维护责任。\n- 行业模板：可参数化的流程、连接器模式和评估样例，写清适用条件与不能覆盖的差异。\n- 产品通用改进：可复现缺陷、扩展接口不足和通用治理能力，通过测试与文档反馈到主线。\n- 失败经验：保留拒绝理由、错误假设、取舍及修复过程，避免只留下成功演示。\n- 待偿还工作：记录临时补丁、人工兜底和未完成的升级适配，指定负责人和处理计划。\n\n例如客户要求新增审批条件，应先判断它能否表达为已有策略配置。若多个独立场景都需要同类能力，再考虑扩展通用策略接口，避免把第一家客户的组织结构写死在产品核心中。\n\n复用前需要检查数据与知识的使用权限，完成必要脱敏，并用独立样本验证参数化。第二个客户仍需重新确认业务事实；第一处成功并不保证换个现场也成立。", "subs": ["客户专属资产", "行业模板：可参数化的流程、连接器模式和评估样例，写清适用条件与不能覆盖的差异", "产品通用改进", "失败经验：保留拒绝理由、错误假设、取舍及修复过程，避免只留下成功演示", "待偿还工作：记录临时补丁、人工兜底和未完成的升级适配，指定负责人和处理计划"]}]}, {"title": "需要具备的能力", "sections": [{"title": "用可展示的工作证据判断能力，而不只列工具名称", "content": "FDE 需要在某些技术方向有足够深度，并能理解从业务需求到运行维护的整条链路。不同岗位侧重不同，不必把所有能力都要求到专家水平。\n\n- 软件工程：能阅读现有代码、设计扩展、编写测试、排查失败并维护版本兼容性。\n- 数据与建模：能解释字段、身份、关系和指标，完成清洗、对账及可追溯的业务定义。\n- AI 工程：能建立评估基线，定位失败原因，调整模型使用方式，并验证质量与成本取舍。\n- 系统与交付：能处理接口、网络、认证、部署、观测和恢复，知道何时需要其他专家介入。\n- 业务与沟通：能从不同角色的表达中识别事实，说明限制，推动范围、责任和验收达成一致。\n- 产品判断：能区分一次性需求和通用问题，控制定制成本，让交付经验有机会改善产品。\n\n可以用一个完整项目自查：能否解释目标为何这样定、数据为何可信、方案为何这样选、失败怎样定位、结果如何验证、后续由谁维护。每一项都应有代码、记录、演示或客户确认作为依据。\n\n对于运维、SRE 和平台工程背景，部署、可观测、故障处理与自动化经验可以直接迁移；还需要补足用户访谈、业务语义、效果评估和产品反馈。技术能力的价值，要落实到客户具体任务中才能被检验。", "subs": ["软件工程：能阅读现有代码、设计扩展、编写测试、排查失败并维护版本兼容性", "数据与建模：能解释字段、身份、关系和指标，完成清洗、对账及可追溯的业务定义", "AI 工程：能建立评估基线，定位失败原因，调整模型使用方式，并验证质量与成本取舍", "系统与交付：能处理接口、网络、认证、部署、观测和恢复，知道何时需要其他专家介入", "业务与沟通：能从不同角色的表达中识别事实，说明限制，推动范围、责任和验收达成一致", "产品判断：能区分一次性需求和通用问题，控制定制成本，让交付经验有机会改善产品"]}]}]}</script>
+<script>
+(function(){
+  const data = JSON.parse(document.getElementById('data').textContent);
+  const STORAGE_KEY = 'roadmap:' + data.title;
+  const DRAWER_WIDTH_KEY = 'learning-roadmap:drawerWidth';
+  const DRAWER_MIN_WIDTH = 360;
+  const DRAWER_EDGE_GAP = 28;
+  const state = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+  const EDIT = data.edit || {};
+  const EDIT_ENABLED = !!EDIT.enabled;
+  const SAVE_ENDPOINT = EDIT.endpoint || '/__learning_roadmap_save';
+
+  const root = document.getElementById('roadmap');
+  let totalCount = 0;
+
+  data.parts.forEach((part, pi) => {
+    const partEl = document.createElement('section');
+    partEl.className = 'part';
+    partEl.innerHTML = `
+      <div class="part-head">
+        <div class="part-num">${pi+1}</div>
+        <h2 class="part-title">${escapeHtml(part.title)}</h2>
+        <div class="part-bar"></div>
+      </div>
+      <div class="sections"></div>
+    `;
+    const grid = partEl.querySelector('.sections');
+    part.sections.forEach((sec, si) => {
+      totalCount++;
+      const id = `${pi}-${si}`;
+      const status = state[id] || 'todo';
+      const card = document.createElement('div');
+      card.className = 'card';
+      card.dataset.id = id;
+      card.dataset.status = status;
+      card.dataset.title = sec.title.toLowerCase();
+      const subCount = (sec.subs || []).length;
+      card.innerHTML = `
+        <div class="status" title="点击切换状态"></div>
+        <div class="ttl">${escapeHtml(sec.title)}</div>
+        ${subCount ? `<span class="badge" title="${subCount} 个知识点">${subCount}</span>` : ''}
+      `;
+      card.addEventListener('click', e => {
+        if (e.target.classList.contains('status')) {
+          cycleStatus(id);
+        } else {
+          openDrawer(pi, si);
+        }
+      });
+      grid.appendChild(card);
+    });
+    root.appendChild(partEl);
+  });
+
+  const drawer = document.getElementById('drawer');
+  const drawerResizer = document.getElementById('drawer-resizer');
+  const backdrop = document.getElementById('backdrop');
+  const dTitle = document.getElementById('d-title');
+  const dBody = document.getElementById('d-body');
+  const editButton = document.getElementById('edit-section');
+  const editTitle = document.getElementById('edit-title');
+  const editContent = document.getElementById('edit-content');
+  const saveButton = document.getElementById('save-section');
+  const cancelEditButton = document.getElementById('cancel-edit');
+  const saveState = document.getElementById('save-state');
+  const diagramBackdrop = document.getElementById('diagram-backdrop');
+  const diagramModal = document.getElementById('diagram-modal');
+  const diagramBody = document.getElementById('diagram-body');
+  const diagramCanvas = document.getElementById('diagram-canvas');
+  const diagramInner = document.getElementById('diagram-inner');
+  const diagramZoom = document.getElementById('diagram-zoom');
+  const diagramZoomOut = document.getElementById('diagram-zoom-out');
+  const diagramZoomIn = document.getElementById('diagram-zoom-in');
+  let diagramScale = 1;
+  let diagramBaseWidth = 1;
+  let diagramBaseHeight = 1;
+  let currentId = null;
+  let currentPi = null;
+  let currentSi = null;
+  if (EDIT_ENABLED) drawer.classList.add('editable');
+  setupDrawerResize();
+
+  const dTags = document.getElementById('d-tags');
+  function pillColor(i){
+    // 黄金角分布，柔和粉彩，深色 ink 字看得清
+    const h = (i * 47) % 360;
+    return `hsl(${h}, 72%, 86%)`;
+  }
+  function renderTags(subs){
+    const MAX = 12;
+    if (!subs || !subs.length) { dTags.className = 'tags-bar empty'; dTags.innerHTML = ''; return; }
+    dTags.className = 'tags-bar';
+    const visible = subs.slice(0, MAX);
+    const rest = subs.slice(MAX);
+    dTags.innerHTML = visible.map((s, i) =>
+      `<span class="pill" style="background:${pillColor(i)}">${escapeHtml(s)}</span>`
+    ).join('') + (rest.length
+      ? `<span class="pill more" title="${escapeHtml(rest.join(' · '))}">+${rest.length}</span>`
+      : '');
+  }
+  function openDrawer(pi, si){
+    const sec = data.parts[pi].sections[si];
+    cancelEdit();
+    currentId = `${pi}-${si}`;
+    currentPi = pi;
+    currentSi = si;
+    updateDrawerTitle(sec);
+    renderTags(sec.subs);
+    renderSectionBody(sec);
+    dBody.scrollTop = 0;
+    drawer.classList.add('open');
+    backdrop.classList.add('open');
+    syncStatusButtons();
+  }
+  function renderSectionBody(sec){
+    dBody.innerHTML = marked.parse(sec.content || '*（此小节没有正文）*');
+    dBody.querySelectorAll('pre > code.language-mermaid').forEach((code, idx) => {
+      const div = document.createElement('div');
+      div.className = 'mermaid';
+      div.id = 'mmd-' + Date.now() + '-' + idx;
+      div.title = '点击放大图表';
+      div.textContent = code.textContent;
+      code.parentElement.replaceWith(div);
+    });
+    dBody.querySelectorAll('pre code').forEach(b => hljs.highlightElement(b));
+    if (window.__mermaid) {
+      window.__mermaid.run({nodes: dBody.querySelectorAll('.mermaid')}).catch(()=>{});
+    }
+    typesetMath(dBody);
+  }
+  function typesetMath(root){
+    if (!window.MathJax) return;
+    const run = () => window.MathJax.typesetPromise ? window.MathJax.typesetPromise([root]).catch(()=>{}) : null;
+    if (window.MathJax.startup && window.MathJax.startup.promise) {
+      window.MathJax.startup.promise.then(run).catch(()=>{});
+    } else {
+      run();
+    }
+  }
+  function closeDrawer(){
+    cancelEdit();
+    drawer.classList.remove('open');
+    backdrop.classList.remove('open');
+    currentId = null;
+    currentPi = null;
+    currentSi = null;
+  }
+  document.getElementById('d-close').onclick = closeDrawer;
+  backdrop.onclick = closeDrawer;
+  document.getElementById('diagram-close').onclick = closeDiagram;
+  diagramBackdrop.onclick = closeDiagram;
+  diagramZoomOut.onclick = () => setDiagramScale(diagramScale / 1.2);
+  diagramZoomIn.onclick = () => setDiagramScale(diagramScale * 1.2);
+  dBody.addEventListener('click', e => {
+    const diagram = e.target.closest('.mermaid');
+    if (diagram) openDiagram(diagram);
+  });
+  editButton.onclick = startEdit;
+  cancelEditButton.onclick = cancelEdit;
+  saveButton.onclick = saveEdit;
+
+  function getCurrentSection(){
+    if (currentPi === null || currentSi === null) return null;
+    const part = data.parts[currentPi];
+    return part && part.sections[currentSi] ? part.sections[currentSi] : null;
+  }
+  function updateDrawerTitle(sec){
+    if (!sec || currentPi === null || currentSi === null) return;
+    // 若小节标题已含 "N.N " 或 "N.N.N " 编号，去掉避免与自动编号重复
+    const cleanTitle = sec.title.replace(/^\d+(\.\d+)*\s+/, '');
+    dTitle.textContent = `${currentPi+1}.${currentSi+1}  ${cleanTitle}`;
+  }
+  function startEdit(){
+    if (!EDIT_ENABLED || currentId === null) return;
+    const sec = getCurrentSection();
+    if (!sec) return;
+    editTitle.value = sec.title;
+    editContent.value = sec.content || '';
+    saveState.textContent = '';
+    drawer.classList.add('editing');
+    editContent.focus();
+  }
+  function cancelEdit(){
+    if (!drawer) return;
+    drawer.classList.remove('editing');
+    if (saveState) saveState.textContent = '';
+  }
+  async function saveEdit(){
+    if (!EDIT_ENABLED || currentId === null) return;
+    if (location.protocol === 'file:') {
+      saveState.textContent = '需要通过 --serve --editable 打开';
+      return;
+    }
+    const title = editTitle.value.trim();
+    if (!title) {
+      saveState.textContent = '标题不能为空';
+      editTitle.focus();
+      return;
+    }
+    saveButton.disabled = true;
+    saveState.textContent = '保存中...';
+    try {
+      const response = await fetch(SAVE_ENDPOINT, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          source: EDIT.source,
+          roadmap: EDIT.roadmap || location.pathname.replace(/^\/+/, ''),
+          sectionId: currentId,
+          title,
+          content: editContent.value,
+          shift: EDIT.shift || 0,
+          backHref: EDIT.backHref || null
+        })
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result.ok) {
+        throw new Error(result.error || '保存失败');
+      }
+      applySavedSection(result.section || {title, content: editContent.value, subs: []});
+      drawer.classList.remove('editing');
+      saveState.textContent = '已保存';
+    } catch (err) {
+      saveState.textContent = err.message || '保存失败';
+    } finally {
+      saveButton.disabled = false;
+    }
+  }
+  function applySavedSection(section){
+    if (currentPi === null || currentSi === null) return;
+    const sec = data.parts[currentPi].sections[currentSi];
+    sec.title = section.title;
+    sec.content = section.content || '';
+    sec.subs = section.subs || [];
+    updateDrawerTitle(sec);
+    renderTags(sec.subs);
+    renderSectionBody(sec);
+    refreshCard(currentId, sec);
+  }
+  function refreshCard(id, sec){
+    const card = document.querySelector(`.card[data-id="${id}"]`);
+    if (!card) return;
+    card.dataset.title = sec.title.toLowerCase();
+    const titleEl = card.querySelector('.ttl');
+    if (titleEl) titleEl.textContent = sec.title;
+    const subCount = (sec.subs || []).length;
+    let badge = card.querySelector('.badge');
+    if (!subCount && badge) {
+      badge.remove();
+      return;
+    }
+    if (subCount && !badge) {
+      badge = document.createElement('span');
+      badge.className = 'badge';
+      card.appendChild(badge);
+    }
+    if (badge) {
+      badge.textContent = subCount;
+      badge.title = `${subCount} 个知识点`;
+    }
+  }
+  function setupDrawerResize(){
+    if (!drawer || !drawerResizer) return;
+    let resizing = false;
+    applySavedDrawerWidth();
+
+    drawerResizer.addEventListener('pointerdown', e => {
+      if (isCompactDrawer()) return;
+      resizing = true;
+      drawer.classList.add('resizing');
+      document.body.classList.add('drawer-resizing');
+      drawerResizer.setPointerCapture(e.pointerId);
+      e.preventDefault();
+    });
+    drawerResizer.addEventListener('pointermove', e => {
+      if (!resizing) return;
+      const nextWidth = applyDrawerWidth(window.innerWidth - e.clientX);
+      updateDrawerResizeValue(nextWidth);
+    });
+    drawerResizer.addEventListener('pointerup', e => finishDrawerResize(e.pointerId));
+    drawerResizer.addEventListener('pointercancel', e => finishDrawerResize(e.pointerId));
+    drawerResizer.addEventListener('keydown', e => {
+      if (isCompactDrawer() || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+      e.preventDefault();
+      const delta = e.key === 'ArrowLeft' ? 32 : -32;
+      const nextWidth = applyDrawerWidth(drawer.getBoundingClientRect().width + delta);
+      saveDrawerWidth(nextWidth);
+      updateDrawerResizeValue(nextWidth);
+    });
+    window.addEventListener('resize', applySavedDrawerWidth);
+
+    function finishDrawerResize(pointerId){
+      if (!resizing) return;
+      resizing = false;
+      drawer.classList.remove('resizing');
+      document.body.classList.remove('drawer-resizing');
+      try { drawerResizer.releasePointerCapture(pointerId); } catch (_) {}
+      saveDrawerWidth(drawer.getBoundingClientRect().width);
+    }
+  }
+  function applySavedDrawerWidth(){
+    if (isCompactDrawer()) {
+      drawer.style.removeProperty('--drawer-width');
+      return;
+    }
+    const savedWidth = Number(localStorage.getItem(DRAWER_WIDTH_KEY));
+    if (Number.isFinite(savedWidth) && savedWidth > 0) {
+      const nextWidth = applyDrawerWidth(savedWidth);
+      updateDrawerResizeValue(nextWidth);
+    }
+  }
+  function applyDrawerWidth(width){
+    const maxWidth = Math.max(DRAWER_MIN_WIDTH, window.innerWidth - DRAWER_EDGE_GAP);
+    const nextWidth = clamp(width, DRAWER_MIN_WIDTH, maxWidth);
+    drawer.style.setProperty('--drawer-width', Math.round(nextWidth) + 'px');
+    return nextWidth;
+  }
+  function saveDrawerWidth(width){
+    const nextWidth = applyDrawerWidth(width);
+    localStorage.setItem(DRAWER_WIDTH_KEY, String(Math.round(nextWidth)));
+  }
+  function updateDrawerResizeValue(width){
+    drawerResizer.setAttribute('aria-valuenow', String(Math.round(width)));
+  }
+  function isCompactDrawer(){
+    return window.matchMedia('(max-width:640px)').matches;
+  }
+  window.addEventListener('resize', () => {
+    if (diagramModal.classList.contains('open')) fitDiagramToViewport();
+  });
+  // 按渲染顺序扁平化所有小节，供方向键顺序切换（跨主章节连续）
+  const flatIds = [];
+  data.parts.forEach((part, pi) => {
+    part.sections.forEach((sec, si) => flatIds.push(`${pi}-${si}`));
+  });
+  function navigateDrawer(delta){
+    if (currentId === null) return;
+    const next = flatIds.indexOf(currentId) + delta;
+    if (next < 0 || next >= flatIds.length) return;  // 到头/到尾不循环
+    const [pi, si] = flatIds[next].split('-').map(Number);
+    openDrawer(pi, si);
+    const card = document.querySelector(`.card[data-id="${flatIds[next]}"]`);
+    if (card) card.scrollIntoView({block:'nearest'});
+  }
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') {
+      if (diagramModal.classList.contains('open')) closeDiagram();
+      else closeDrawer();
+      return;
+    }
+    // 抽屉打开时（且未在放大图表），←/→ 切换上一/下一小节（↑/↓ 留给正文滚动）
+    if (currentId !== null && !diagramModal.classList.contains('open')
+        && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
+      const tag = (e.target.tagName || '').toUpperCase();
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      e.preventDefault();
+      navigateDrawer(e.key === 'ArrowRight' ? 1 : -1);
+    }
+  });
+
+  function openDiagram(diagram){
+    diagramInner.innerHTML = '';
+    resetDiagramViewport();
+    const clone = diagram.cloneNode(true);
+    clone.removeAttribute('id');
+    clone.removeAttribute('title');
+    rewriteSvgIds(clone, 'zoom-' + Date.now() + '-');
+    normalizeDiagramSvg(clone);
+    diagramInner.appendChild(clone);
+    diagramModal.classList.add('open');
+    diagramBackdrop.classList.add('open');
+    requestAnimationFrame(() => {
+      relaxDiagramNodeLabels(clone);
+      normalizeDiagramSvg(clone);
+      const size = measureDiagram(clone);
+      diagramBaseWidth = size.width;
+      diagramBaseHeight = size.height;
+      fitDiagramToViewport();
+    });
+  }
+  function closeDiagram(){
+    diagramModal.classList.remove('open');
+    diagramBackdrop.classList.remove('open');
+    diagramInner.innerHTML = '';
+  }
+  function resetDiagramViewport(){
+    diagramScale = 1;
+    diagramCanvas.style.width = '';
+    diagramCanvas.style.height = '';
+    diagramInner.style.transform = 'scale(1)';
+    diagramZoom.textContent = '100%';
+  }
+  function fitDiagramToViewport(){
+    const bodyBox = diagramBody.getBoundingClientRect();
+    const roomW = Math.max(1, bodyBox.width - 32);
+    const roomH = Math.max(1, bodyBox.height - 32);
+    const fit = Math.min(roomW / diagramBaseWidth, roomH / diagramBaseHeight);
+    const readableMin = window.innerWidth < 700 ? 0.55 : 0.75;
+    setDiagramScale(clamp(fit, readableMin, 1.5));
+  }
+  function setDiagramScale(scale){
+    diagramScale = clamp(scale, 0.1, 3);
+    const pad = 32;
+    diagramCanvas.style.width = Math.ceil(diagramBaseWidth * diagramScale + pad) + 'px';
+    diagramCanvas.style.height = Math.ceil(diagramBaseHeight * diagramScale + pad) + 'px';
+    diagramInner.style.transform = `scale(${diagramScale})`;
+    diagramZoom.textContent = Math.round(diagramScale * 100) + '%';
+    requestAnimationFrame(() => {
+      diagramBody.scrollLeft = Math.max(0, (diagramCanvas.scrollWidth - diagramBody.clientWidth) / 2);
+      diagramBody.scrollTop = Math.max(0, (diagramCanvas.scrollHeight - diagramBody.clientHeight) / 2);
+    });
+  }
+  function measureDiagram(root){
+    const svg = root.querySelector('svg');
+    if (svg) {
+      const viewBox = svg.viewBox && svg.viewBox.baseVal;
+      if (viewBox && viewBox.width && viewBox.height) {
+        return {width: viewBox.width, height: viewBox.height};
+      }
+      const rect = svg.getBoundingClientRect();
+      if (rect.width && rect.height) return {width: rect.width, height: rect.height};
+    }
+    const rect = root.getBoundingClientRect();
+    return {width: Math.max(1, rect.width), height: Math.max(1, rect.height)};
+  }
+  function normalizeDiagramSvg(root){
+    const svg = root.querySelector('svg');
+    if (!svg) return;
+    const viewBox = svg.viewBox && svg.viewBox.baseVal;
+    if (viewBox && viewBox.width && viewBox.height) {
+      svg.setAttribute('width', viewBox.width);
+      svg.setAttribute('height', viewBox.height);
+      svg.style.maxWidth = 'none';
+    }
+  }
+  function relaxDiagramNodeLabels(root){
+    const svg = root.querySelector('svg');
+    if (!svg) return;
+    let changed = false;
+    svg.querySelectorAll('g.node').forEach(node => {
+      const shape = node.querySelector('rect,polygon,circle,ellipse,path');
+      const foreignObject = node.querySelector('foreignObject');
+      const htmlLabel = foreignObject && foreignObject.querySelector('div,span');
+      if (!shape || !foreignObject || !htmlLabel) return;
+
+      const foBox = foreignObject.getBBox();
+      const foRect = foreignObject.getBoundingClientRect();
+      const labelRect = htmlLabel.getBoundingClientRect();
+      if (!foBox.width || !foBox.height || !foRect.width || !foRect.height) return;
+
+      const scaleX = foRect.width / foBox.width;
+      const scaleY = foRect.height / foBox.height;
+      const labelWidth = labelRect.width / scaleX;
+      const labelHeight = labelRect.height / scaleY;
+      const nextFoWidth = Math.ceil(Math.max(foBox.width, labelWidth + 10));
+      const nextFoHeight = Math.ceil(Math.max(foBox.height, labelHeight + 8));
+      const dx = nextFoWidth - foBox.width;
+      const dy = nextFoHeight - foBox.height;
+      if (dx <= 1 && dy <= 1) return;
+
+      centerForeignObject(foreignObject, dx, dy);
+      foreignObject.setAttribute('width', nextFoWidth);
+      foreignObject.setAttribute('height', nextFoHeight);
+      expandNodeShape(shape, nextFoWidth + 24, nextFoHeight + 18);
+      changed = true;
+    });
+    if (changed) refreshSvgViewBox(svg);
+  }
+  function centerForeignObject(foreignObject, dx, dy){
+    const labelGroup = foreignObject.closest('g.label');
+    if (labelGroup && labelGroup !== foreignObject.ownerSVGElement) {
+      const shifted = shiftTranslate(labelGroup, -dx / 2, -dy / 2);
+      if (shifted) return;
+    }
+    const x = parseFloat(foreignObject.getAttribute('x') || foreignObject.getBBox().x || 0);
+    const y = parseFloat(foreignObject.getAttribute('y') || foreignObject.getBBox().y || 0);
+    foreignObject.setAttribute('x', x - dx / 2);
+    foreignObject.setAttribute('y', y - dy / 2);
+  }
+  function shiftTranslate(el, dx, dy){
+    const transform = el.getAttribute('transform') || '';
+    const match = transform.match(/translate\(\s*([-0-9.]+)(?:[ ,]+([-0-9.]+))?\s*\)/);
+    if (!match) return false;
+    const x = parseFloat(match[1]);
+    const y = parseFloat(match[2] || '0');
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
+    el.setAttribute('transform', transform.replace(match[0], `translate(${x + dx}, ${y + dy})`));
+    return true;
+  }
+  function expandNodeShape(shape, minWidth, minHeight){
+    const box = shape.getBBox();
+    const targetWidth = Math.max(box.width, minWidth);
+    const targetHeight = Math.max(box.height, minHeight);
+    if (targetWidth <= box.width + 1 && targetHeight <= box.height + 1) return;
+    const cx = box.x + box.width / 2;
+    const cy = box.y + box.height / 2;
+    const tag = shape.tagName.toLowerCase();
+    if (tag === 'rect') {
+      shape.setAttribute('x', cx - targetWidth / 2);
+      shape.setAttribute('y', cy - targetHeight / 2);
+      shape.setAttribute('width', targetWidth);
+      shape.setAttribute('height', targetHeight);
+    } else if (tag === 'ellipse') {
+      shape.setAttribute('rx', targetWidth / 2);
+      shape.setAttribute('ry', targetHeight / 2);
+    } else if (tag === 'circle') {
+      shape.setAttribute('r', Math.max(targetWidth, targetHeight) / 2);
+    } else if (tag === 'polygon') {
+      expandPolygon(shape, box, targetWidth, targetHeight);
+    }
+  }
+  function expandPolygon(shape, box, targetWidth, targetHeight){
+    const sx = box.width ? targetWidth / box.width : 1;
+    const sy = box.height ? targetHeight / box.height : 1;
+    const cx = box.x + box.width / 2;
+    const cy = box.y + box.height / 2;
+    const points = (shape.getAttribute('points') || '').trim().split(/\s+/).map(pair => {
+      const [x, y] = pair.split(',').map(Number);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return pair;
+      return `${cx + (x - cx) * sx},${cy + (y - cy) * sy}`;
+    });
+    shape.setAttribute('points', points.join(' '));
+  }
+  function refreshSvgViewBox(svg){
+    try {
+      const box = svg.getBBox();
+      const pad = 8;
+      svg.setAttribute('viewBox', `${box.x - pad} ${box.y - pad} ${box.width + pad * 2} ${box.height + pad * 2}`);
+    } catch (_) {}
+  }
+  function clamp(value, min, max){
+    return Math.max(min, Math.min(max, value));
+  }
+  function rewriteSvgIds(root, prefix){
+    const idMap = new Map();
+    root.querySelectorAll('[id]').forEach(el => {
+      const oldId = el.id;
+      const newId = prefix + oldId;
+      idMap.set(oldId, newId);
+      el.id = newId;
+    });
+    if (!idMap.size) return;
+    const replacements = [...idMap.entries()].sort((a, b) => b[0].length - a[0].length);
+    root.querySelectorAll('*').forEach(el => {
+      for (const attr of [...el.attributes]) {
+        let value = attr.value;
+        replacements.forEach(([oldId, newId]) => {
+          value = value.replaceAll(`#${oldId}`, `#${newId}`);
+        });
+        if (value !== attr.value) el.setAttribute(attr.name, value);
+      }
+    });
+    root.querySelectorAll('style').forEach(style => {
+      let css = style.textContent || '';
+      replacements.forEach(([oldId, newId]) => {
+        css = css.replaceAll(`#${oldId}`, `#${newId}`);
+      });
+      style.textContent = css;
+    });
+  }
+
+  drawer.querySelectorAll('.toggle-group button').forEach(btn => {
+    btn.onclick = () => {
+      if (!currentId) return;
+      setStatus(currentId, btn.dataset.status);
+      syncStatusButtons();
+    };
+  });
+  function syncStatusButtons(){
+    const cur = state[currentId] || 'todo';
+    drawer.querySelectorAll('.toggle-group button').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.status === cur);
+    });
+  }
+
+  function cycleStatus(id){
+    const order = ['todo','doing','done'];
+    const cur = state[id] || 'todo';
+    const next = order[(order.indexOf(cur)+1) % order.length];
+    setStatus(id, next);
+  }
+  function setStatus(id, status){
+    if (status === 'todo') delete state[id]; else state[id] = status;
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    const card = document.querySelector(`.card[data-id="${id}"]`);
+    if (card) card.dataset.status = status;
+    if (currentId === id) syncStatusButtons();
+    updateProgress();
+  }
+
+  function updateProgress(){
+    const done = Object.values(state).filter(v => v === 'done').length;
+    document.getElementById('bar').style.width = (done / totalCount * 100) + '%';
+    document.getElementById('progress-text').textContent = `${done} / ${totalCount}`;
+  }
+  updateProgress();
+
+  document.getElementById('search').addEventListener('input', e => {
+    const q = e.target.value.trim().toLowerCase();
+    document.querySelectorAll('.card').forEach(c => {
+      c.classList.toggle('hidden', q && !c.dataset.title.includes(q));
+    });
+    document.querySelectorAll('.part').forEach(p => {
+      const anyVisible = [...p.querySelectorAll('.card')].some(c => !c.classList.contains('hidden'));
+      p.classList.toggle('hidden', !anyVisible);
+    });
+  });
+
+  document.getElementById('reset').onclick = () => {
+    if (!confirm('重置所有进度？')) return;
+    for (const k of Object.keys(state)) delete state[k];
+    localStorage.removeItem(STORAGE_KEY);
+    document.querySelectorAll('.card').forEach(c => c.dataset.status = 'todo');
+    updateProgress();
+  };
+
+  function escapeHtml(s){
+    return s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  }
+})();
+</script>
+</body>
+</html>
