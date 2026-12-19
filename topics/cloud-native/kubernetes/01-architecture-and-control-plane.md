@@ -971,6 +971,36 @@ status:
 
 在实际开发控制器时，要特别注意：用户通常只写 Spec，Status 由控制器更新。不要把真实运行状态混进 Spec，也不要让用户手工维护 Status。这样才能保证“期望”和“实际”的边界清晰。
 
+#### 用副本变化读懂 Spec 与 Status
+<!-- diagram-source: 2022-01-04 课件，模块四 PDF 第 61 页；按对象调谐过程扩展。 -->
+
+以已有的 Deployment 从 2 个副本扩到 3 个为例，API 请求成功只代表新声明已被接受。下面展示一种可能的观察顺序，实际状态更新是异步的，不保证客户端能看到每个中间值。
+
+```mermaid
+sequenceDiagram
+    participant U as 用户
+    participant A as API Server
+    participant C as Deployment 与 ReplicaSet 控制器
+    participant K as 调度器与 kubelet
+    U->>A: 更新 spec.replicas 为 3
+    A-->>U: 声明保存成功
+    C->>A: 观察新声明与现有副本
+    C->>A: 调整 ReplicaSet 并创建缺少的 Pod
+    K->>A: 绑定 Pod 并回报启动与就绪状态
+    C->>A: 更新 Deployment status
+    U->>A: 查询 readyReplicas 与 conditions
+```
+
+| 观察时刻 | 期望值 | 可能观察到的状态 | 如何理解 |
+|---|---|---|---|
+| 更新刚保存 | `spec.replicas: 3` | `readyReplicas: 2` | 控制循环尚未完成，不能仅凭差值判断故障 |
+| 新 Pod 拉取镜像失败 | 仍为 3 | Ready 副本持续为 2 | 声明正确不代表执行成功，应追查新 Pod 的事件 |
+| 新 Pod 通过就绪检查 | 仍为 3 | `readyReplicas: 3` | 就绪副本达到目标；发布验收还应查看更新副本、可用副本与 conditions |
+
+`metadata.generation` 表达期望状态的代际变化；对于提供 `status.observedGeneration` 的对象，可用它判断控制器是否已经观察到该代声明。观察到了不代表执行成功，仍要结合 `conditions` 和资源专属状态字段。`resourceVersion` 用于并发控制，不应拿来替代 generation。
+
+Status 是组件最近观察并上报的状态，可能滞后；控制器也会读取 Pod、ReplicaSet 等关联对象，而不是对 Spec 和 Status 两个 JSON 做简单相等比较。并非所有 API 对象都有 Spec / Status，例如 ConfigMap 主要保存 `data`。
+
 ### Pod Service Deployment StatefulSet 等核心对象如何组合业务
 
 Kubernetes 的核心对象不是彼此孤立的，而是组合起来描述完整业务。一个 Web 服务至少需要运行单元、工作负载控制器、服务发现和入口路由；有状态服务还需要稳定身份和持久化存储；平台扩展则需要 CRD 和自定义控制器。
@@ -2312,21 +2342,40 @@ etcd 不适合频繁弹性扩缩容。member 数量、证书、磁盘、网络�
 
 #### 堆叠式拓扑
 
+<!-- diagram-source: 2022-01-04 课件，模块五 PDF 第 47 页；重绘节点边界与通信类型。 -->
+
 堆叠式把 API Server、Controller Manager、Scheduler 和 etcd 放在同一批控制平面节点上。kubeadm 的默认高可用形态通常就是堆叠式。
 
 ```mermaid
 flowchart TB
-    LB["Load Balancer"]
-    M1["Master One API Server etcd"]
-    M2["Master Two API Server etcd"]
-    M3["Master Three API Server etcd"]
-
-    LB --> M1
-    LB --> M2
-    LB --> M3
-    M1 -->|"peer"| M2
-    M2 -->|"peer"| M3
-    M3 -->|"peer"| M1
+    LB["API 入口负载均衡"]
+    subgraph N1["控制平面节点 A"]
+        A1["API Server A"]
+        C1["Scheduler / Controller Manager"]
+        E1[("etcd A")]
+        C1 -->|"读写 API 对象"| A1
+        A1 -->|"client 请求"| E1
+    end
+    subgraph N2["控制平面节点 B"]
+        A2["API Server B"]
+        C2["Scheduler / Controller Manager"]
+        E2[("etcd B")]
+        C2 --> A2
+        A2 --> E2
+    end
+    subgraph N3["控制平面节点 C"]
+        A3["API Server C"]
+        C3["Scheduler / Controller Manager"]
+        E3[("etcd C")]
+        C3 --> A3
+        A3 --> E3
+    end
+    LB --> A1
+    LB --> A2
+    LB --> A3
+    E1 <-->|"peer 复制"| E2
+    E2 <-->|"peer 复制"| E3
+    E3 <-->|"peer 复制"| E1
 ```
 
 优点：
@@ -2343,27 +2392,50 @@ flowchart TB
 
 #### 外部 etcd 拓扑
 
+<!-- diagram-source: 2022-01-04 课件，模块五 PDF 第 48 页；重绘独立故障域。 -->
+
 外部 etcd 把 etcd member 单独放在另一组主机上，控制平面节点只运行 API Server、Controller Manager 和 Scheduler。
 
 ```mermaid
 flowchart TB
-    LB["Load Balancer"]
-    AP1["API Server One"]
-    AP2["API Server Two"]
-    AP3["API Server Three"]
-    E1["etcd One"]
-    E2["etcd Two"]
-    E3["etcd Three"]
-
-    LB --> AP1
-    LB --> AP2
-    LB --> AP3
-    AP1 --> E1
-    AP2 --> E2
-    AP3 --> E3
-    E1 -->|"peer"| E2
-    E2 -->|"peer"| E3
-    E3 -->|"peer"| E1
+    LB["API 入口负载均衡"]
+    subgraph N1["控制平面节点 A"]
+        A1["API Server A"]
+        C1["Scheduler / Controller Manager"]
+        C1 --> A1
+    end
+    subgraph N2["控制平面节点 B"]
+        A2["API Server B"]
+        C2["Scheduler / Controller Manager"]
+        C2 --> A2
+    end
+    subgraph N3["控制平面节点 C"]
+        A3["API Server C"]
+        C3["Scheduler / Controller Manager"]
+        C3 --> A3
+    end
+    LB --> A1
+    LB --> A2
+    LB --> A3
+    EP["每个 API Server 配置 etcd endpoint 集合<br/>逻辑配置，不是新增代理"]
+    A1 --> EP
+    A2 --> EP
+    A3 --> EP
+    subgraph D1["独立存储节点 D"]
+        E1[("etcd A")]
+    end
+    subgraph D2["独立存储节点 E"]
+        E2[("etcd B")]
+    end
+    subgraph D3["独立存储节点 F"]
+        E3[("etcd C")]
+    end
+    EP -->|"client 请求"| E1
+    EP -->|"client 请求"| E2
+    EP -->|"client 请求"| E3
+    E1 <-->|"peer 复制"| E2
+    E2 <-->|"peer 复制"| E3
+    E3 <-->|"peer 复制"| E1
 ```
 
 优点：
@@ -2379,6 +2451,20 @@ flowchart TB
 - 运维复杂度更高，需要独立维护 etcd 集群。
 
 选择原则是：如果控制平面节点资源足够，堆叠式更简单且延迟更低；如果节点资源紧张或需要强隔离，外部 etcd 更稳妥。
+
+#### 沿着节点边界分析一次故障
+
+先看外框中的部署位置，再看箭头：LB 连接 API Server；API Server 使用 etcd client 接口；etcd member 之间通过 peer 链路复制。图中同机控制组件连接本地 API Server 是示意，实际 API 地址按 kubeconfig 配置。
+
+| 三成员 etcd 场景 | 堆叠式 | 外部 etcd |
+|---|---|---|
+| 一个控制平面节点断电 | 同时损失该节点 API Server 和一个 etcd member | 损失该节点 API Server，独立 etcd member 不受此次主机故障影响 |
+| 一个 etcd 主机磁盘损坏 | 还要检查同机控制组件的资源与健康 | 主要影响存储节点，但所有 API Server 仍依赖存活的 etcd 集群 |
+| 两个 etcd voting member 不可用 | 丢失多数派，不能正常提交写入 | 同样丢失多数派；分离部署不改变 quorum 规则 |
+
+负载均衡自身也需要高可用。多个 API Server 不能补偿 etcd 多数派丢失；外部部署也不等于跨故障域，若所有主机共用同一电源或存储，仍可能一起失效。核对拓扑时同时检查 endpoint 配置、证书、网络与主机放置。
+
+参考：[Kubernetes 高可用拓扑](https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/ha-topology/)。
 
 #### 证书和安全接入
 
@@ -2883,6 +2969,8 @@ API Server 的核心定位可以概括为三句话：
 | 枢纽 | Scheduler、Controller Manager、kubelet 等组件不直接互相调用，而是通过 API Server 交换对象状态 |
 | 守门 | 请求进入 etcd 前必须经过认证、授权、审计、限流、准入、对象校验和存储策略 |
 
+<!-- diagram-source: 2022-01-04 课件，模块六 PDF 第 4、5 页；概览与内部职责分开绘制。 -->
+
 可以先把 API Server 理解成一条从请求到 etcd 的访问控制链。这个图的重点不是“所有内部细节”，而是让人记住：请求写入存储前，必须依次经过身份、权限、对象变更、对象校验和最终准入这些关口。
 
 ```mermaid
@@ -2904,6 +2992,8 @@ flowchart LR
     Validating <--> VW
 ```
 
+这是一条典型对象写请求的教学路径，不是所有 HTTP 请求都经过相同阶段。GET / LIST / WATCH 等读取请求不经过对象准入；不同写操作的解码、默认值和校验细节也不完全相同。
+
 这条链路里有几个容易忽略的点。
 
 第一，认证和授权不是一件事。认证只回答“你是谁”，认证失败通常返回 HTTP 401；授权回答“你能不能做这次操作”，授权失败通常返回 HTTP 403。在静态 token 和证书认证示例里，请求能被识别成某个用户，但因为还没有授权，最终仍然被拒绝，这正是二者分离的表现。
@@ -2912,62 +3002,74 @@ flowchart LR
 
 第三，Webhook 不是附属小功能，而是平台扩展点。认证、准入和镜像策略都可以通过 Webhook 把企业已有系统接进来；但 Webhook 一旦成为必经链路，它的可用性、超时、证书和容量就会直接影响 API Server 的请求成功率。
 
-从内部结构看，API Server 还可以拆成 handler chain、路由资源处理和 API 对象实现三层。代码视图里，`request-timeout`、认证、审计、impersonation、max-in-flight 和授权都放在资源处理之前，是为了说明这些逻辑属于横切保护层；真正进入资源 handler 后，才开始解码、版本转换、默认值、准入、校验、REST 操作和存储。
+#### 从请求路径定位 API Server 的处理阶段
+
+读内部图时先区分“请求经过哪里”和“某个处理器调用哪些实现”。以下以创建内置资源为例，展示职责层次，不把它当成某一版本源码的完整 filter 排列。
 
 ```mermaid
 flowchart TB
-    Request["请求"]
-
-    subgraph HandlerChain["handler chain"]
-        Panic["panic recovery"]
-        Timeout["request timeout"]
-        Authn["authentication"]
-        Audit["audit"]
-        Impersonation["impersonation"]
-        MaxInFlight["max in flight"]
-        Authz["authorization"]
+    Req["客户端请求"]
+    subgraph H["公共处理层"]
+        Guard["超时保护 / 认证 / 审计<br/>身份模拟 / 流控 / 授权"]
     end
-
-    subgraph Routing["路由和资源处理"]
-        Aggregator["kube aggregator<br/>CRDs aggregated apiservers"]
-        Mux["mux"]
-        Decode["decoding"]
-        Conversion["version conversion<br/>defaulting"]
-        Admission["admission"]
-        Validation["validation"]
-        Rest["REST logic<br/>get create list update delete watch patch"]
-        Encode["encoding"]
+    Route{"按 API 路径路由"}
+    Agg["聚合 API Server<br/>独立实现其资源处理"]
+    CRD["CRD 资源处理器"]
+    subgraph Builtin["内置资源：创建请求示例"]
+        Decode["解码 / 版本转换 / 默认值"]
+        Mut["变更性准入"]
+        Validate["资源校验 / 验证性准入"]
+        Save["持久化对象"]
+        Encode["响应版本转换与编码"]
+        Decode --> Mut --> Validate --> Save --> Encode
     end
-
-    subgraph APIImpl["API 对象实现"]
-        Scheme["Scheme"]
-        Registry["Generic Registry"]
-        Strategy["Strategy<br/>Prepare Validate"]
-        Storage["storage conversion<br/>defaulting"]
-    end
-
-    Etcd["etcd"]
-    Webhooks["mutating validating webhooks"]
-    Response["响应或 404"]
-
-    Request --> Panic --> Timeout --> Authn --> Audit --> Impersonation --> MaxInFlight --> Authz
-    Authz --> Aggregator --> Mux --> Decode --> Conversion --> Admission --> Validation --> Rest --> Encode --> Response
-    Admission <--> Webhooks
-    Validation <--> Webhooks
-    Decode --> Scheme
-    Rest --> Registry
-    Registry --> Strategy
-    Rest --> Storage
-    Storage <--> Etcd
+    Req --> Guard --> Route
+    Route -->|"聚合 API"| Agg
+    Route -->|"自定义资源"| CRD
+    Route -->|"内置资源"| Decode
+    Mut -.->|"按规则匹配"| MW["Mutating Webhook"]
+    Validate -.->|"按规则匹配"| VW["Validating Webhook"]
+    Save --> E[("etcd")]
 ```
 
-这张内部图适合用来定位问题。请求还没进入资源 handler 就失败，优先看认证、授权、限流、审计或 impersonation；对象已经进入 handler 但写不进去，优先看解码、版本转换、准入、schema 校验、strategy 和 storage。`panic recovery` 也说明 API Server 会把异常兜住，避免单个 handler 崩溃拖垮整个进程。
+认证、授权与准入都可能拒绝请求，但它们回答的问题不同。以下错误只用于定位思路，不能单靠状态码判定唯一根因。
+
+| 现象 | 优先检查 | 本次写入是否已经完成 |
+|---|---|---|
+| 无效凭证导致 401 | 认证方式、证书或 token | 没有 |
+| 已认证用户因 RBAC 被拒绝 | subject、verb、resource、namespace | 没有 |
+| Webhook 拒绝不符合策略的镜像 | 准入规则与 Webhook 返回信息 | 没有 |
+| 创建请求返回成功，Pod 仍 Pending | 后续调度、卷、镜像与节点事件 | 对象已保存，运行目标尚未达成 |
+
+#### Registry Strategy 和 Storage 如何分工
+
+```mermaid
+flowchart TB
+    Handler["资源 REST Handler"]
+    Scheme["Scheme / Codec<br/>类型识别、转换、序列化"]
+    subgraph Impl["某类内置资源的实现"]
+        REST["资源 REST 实现"]
+        Registry["Generic Registry Store<br/>通用 CRUD 编排"]
+        Strategy["资源 Strategy<br/>Prepare / Validate 等资源规则"]
+        Storage["Storage 接口<br/>存储版本编码与后端访问"]
+        REST --> Registry
+        Registry -.->|"调用资源规则"| Strategy
+        Registry -->|"读写"| Storage
+    end
+    Handler -.->|"使用类型与编解码能力"| Scheme
+    Handler --> REST
+    Storage --> E[("etcd")]
+```
+
+实线表示主要处理或存储关系，虚线表示能力调用。Strategy 是资源专属规则，Webhook 是准入扩展；两者不能混成一个组件。Scheme 也不是网络请求必须经过的独立服务。读请求、子资源和 Watch 有各自处理路径，这里只展示通用职责。
+
+参考：[Kubernetes 准入控制](https://kubernetes.io/docs/reference/access-authn-authz/admission-controllers/)。
 
 审计日志也在这条链路上。API 请求本质上是在对 Kubernetes 对象做 CRUD，审计日志能记录谁在什么时候修改了什么对象。在生产支持场景里，审计日志经常用来回答“谁删了服务”“谁改了配置”这类问题。没有审计日志时，平台团队很难还原责任链。
 
 `Impersonation` 允许一个请求携带模拟用户信息。它不常用，但在集群联邦、上层平台代用户下发请求等场景里有价值。比如上层联邦系统用高权限 kubeconfig 向下层集群提交对象，但通过 impersonation header 标记原始用户，下层集群仍可按原始用户做授权判断。
 
-`kube-aggregator` 让 API Server 不只是一个内置资源处理器。它可以把不同 API Group 的请求转发到聚合 API Server。CRD 和 Aggregated API 都依赖这类扩展思想，只是 CRD 更偏声明式扩展对象，Aggregated API 更偏把一段新的 API Server 接入到主 API Server 后面。阅读旧版本资料或老代码时还会看到 `ThirdPartyResource`，简称 TPR；它是 CRD 的早期形态，后来改名为 `CustomResourceDefinition`，可以把旧文档里的 TPR 按 CRD 的历史名称理解。
+`kube-aggregator` 让 API Server 不只是一个内置资源处理器。它可以把不同 API Group 的请求转发到聚合 API Server。CRD 由集群内的自定义资源处理机制提供 API；Aggregated API 则把独立 API Server 接入统一入口，两者不应画成同一个转发步骤。阅读旧版本资料或老代码时还会看到 `ThirdPartyResource`，简称 TPR；它是 CRD 的早期形态，后来改名为 `CustomResourceDefinition`，可以把旧文档里的 TPR 按 CRD 的历史名称理解。
 
 API Server 是唯一直接访问 etcd 的 Kubernetes 控制面入口。其他组件如果想读写对象，应该访问 API Server，而不是绕过它直接操作 etcd。否则认证、授权、准入、校验、版本转换、审计和 watch cache 都会被绕过。
 
@@ -3160,27 +3262,34 @@ ABAC 的问题在于它依赖 Master 节点上的静态文件。要改授权策�
 RBAC 更适合 Kubernetes，因为它把权限本身建模为 Kubernetes 对象：
 
 ```mermaid
-flowchart LR
-    User["User"]
-    Group["Group"]
-    SA["ServiceAccount"]
-    RoleBinding["RoleBinding"]
-    ClusterRoleBinding["ClusterRoleBinding"]
-    Role["Role"]
-    ClusterRole["ClusterRole"]
-    Perm["资源和动作"]
-
-    User --> RoleBinding
-    Group --> RoleBinding
-    SA --> RoleBinding
-    User --> ClusterRoleBinding
-    Group --> ClusterRoleBinding
-    RoleBinding --> Role
-    RoleBinding --> ClusterRole
-    ClusterRoleBinding --> ClusterRole
-    Role --> Perm
-    ClusterRole --> Perm
+flowchart TB
+    S["Subject：User / Group / ServiceAccount<br/>谁发起请求"]
+    subgraph NS["namespace: team-a"]
+        RB["RoleBinding<br/>授权在 team-a 生效"]
+        R["Role<br/>team-a 内的权限规则"]
+        RB -->|"roleRef 二选一"| R
+    end
+    subgraph Cluster["集群作用域的定义"]
+        CR["ClusterRole<br/>可复用的权限规则"]
+        CB["ClusterRoleBinding<br/>按规则授予集群范围权限"]
+        CB --> CR
+    end
+    S -->|"subjects"| RB
+    S -->|"subjects"| CB
+    RB -->|"也可引用"| CR
+    R -.-> Rule["rules：apiGroups / resources / subresources<br/>verbs：get / list / watch 等"]
+    CR -.-> Rule
 ```
+
+<!-- diagram-source: 2022-01-04 课件，模块六 PDF 第 22 页；补充 Group 与授权作用域边界。 -->
+
+图中的 namespace 边框限制的是授权范围，不是用户身份所在位置。RoleBinding 可以引用同 namespace 的 Role，或集群级 ClusterRole；ClusterRoleBinding 只能引用 ClusterRole。
+
+例如同一个只含 `pods` 的 `get/list/watch` 规则的 ClusterRole：通过 `team-a` 的 RoleBinding 授予 alice 时，权限只在 `team-a` 生效；通过 ClusterRoleBinding 授予 alice 时，权限覆盖所有 namespace 的 Pod。两者都不会自动获得 Secret 读取权限。集群级资源与非资源 URL 权限需使用相应的集群范围绑定。
+
+验证时可在具备 impersonation 权限的测试身份下执行 `kubectl auth can-i list pods --as=alice -n team-a`，再换成 `team-b` 对比；若 alice 还有其他绑定，权限会叠加，不能只看这一条 RoleBinding。
+
+参考：[RBAC 授权与绑定作用域](https://kubernetes.io/docs/reference/access-authn-authz/rbac/)。
 
 四类核心对象的区别如下：
 
@@ -3188,7 +3297,7 @@ flowchart LR
 |---|---|---|
 | Role | Namespace | 定义某个 namespace 内的资源权限 |
 | ClusterRole | Cluster | 定义集群级权限，也可被 namespace 内 RoleBinding 引用 |
-| RoleBinding | Namespace | 把 Role 或 ClusterRole 绑定给 namespace 内的 subject |
+| RoleBinding | Namespace | 向指定 subject 授予该 namespace 内的权限；subject 不一定来自该 namespace |
 | ClusterRoleBinding | Cluster | 把 ClusterRole 绑定给全局 subject |
 
 Role 示例：

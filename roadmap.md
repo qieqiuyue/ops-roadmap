@@ -2,7 +2,7 @@
 
 > 本文件由 `scripts/build-roadmap-md.sh` 从 [`index.html`](./index.html) 的 catalog 生成，请勿手工编辑。
 
-知识版图按 `topics/` 的实际内容组织，当前包含 **12 个分类、42 个主题、126 份标准路线图**。交互式入口见 [首页](./index.html)，完整说明见 [README 内容导航](./README.md#内容导航)。
+知识版图按 `topics/` 的实际内容组织，当前包含 **12 个分类、43 个主题、127 份标准路线图**。交互式入口见 [首页](./index.html)，完整说明见 [README 内容导航](./README.md#内容导航)。
 
 ```mermaid
 flowchart LR
@@ -43,12 +43,13 @@ flowchart LR
   cat6 --> t6_0[Python 运维自动化与工程实践]
   cat6 --> t6_1[Go 运维开发与云原生工程]
   root --> cat7[持续交付]
-  cat7 --> t7_0[Ansible]
-  cat7 --> t7_1[Jenkins]
-  cat7 --> t7_2[GitOps]
-  cat7 --> t7_3[Argo CD]
-  cat7 --> t7_4[交付治理与容量保障]
-  cat7 --> t7_5[AI 原生 SDLC]
+  cat7 --> t7_0[FDE]
+  cat7 --> t7_1[Ansible]
+  cat7 --> t7_2[Jenkins]
+  cat7 --> t7_3[GitOps]
+  cat7 --> t7_4[Argo CD]
+  cat7 --> t7_5[交付治理与容量保障]
+  cat7 --> t7_6[AI 原生 SDLC]
   root --> cat8[Web 基础设施]
   cat8 --> t8_0[Nginx]
   cat8 --> t8_1[Traefik]
@@ -79,7 +80,7 @@ flowchart LR
 | 可靠性 | [SRE](topics/reliability/sre/README.md)（1） |
 | 数据系统 | [MySQL](topics/data-systems/mysql/README.md)（1） · [Kafka](topics/data-systems/kafka/README.md)（2） · [RabbitMQ](topics/data-systems/rabbitmq/README.md)（2） |
 | 编程与自动化 | [Python 运维自动化与工程实践](topics/programming/python-for-operations/README.md)（4） · [Go 运维开发与云原生工程](topics/programming/go-for-operations/README.md)（5） |
-| 持续交付 | [Ansible](topics/delivery/ansible/README.md)（2） · [Jenkins](topics/delivery/jenkins/README.md)（2） · [GitOps](topics/delivery/gitops/README.md)（2） · [Argo CD](topics/delivery/argo-cd/README.md)（5） · [交付治理与容量保障](topics/delivery/delivery-governance/README.md)（4） · [AI 原生 SDLC](topics/delivery/ai-native-sdlc/README.md)（3） |
+| 持续交付 | [FDE](topics/delivery/fde/README.md)（1） · [Ansible](topics/delivery/ansible/README.md)（2） · [Jenkins](topics/delivery/jenkins/README.md)（2） · [GitOps](topics/delivery/gitops/README.md)（2） · [Argo CD](topics/delivery/argo-cd/README.md)（5） · [交付治理与容量保障](topics/delivery/delivery-governance/README.md)（4） · [AI 原生 SDLC](topics/delivery/ai-native-sdlc/README.md)（3） |
 | Web 基础设施 | [Nginx](topics/web/nginx/README.md)（4） · [Traefik](topics/web/traefik/README.md)（1） |
 | AI 基础设施 | [GPU AI Infrastructure](topics/ai-infrastructure/gpu/README.md)（8） |
 | AIOps | [AIOps 基础理解](topics/aiops/fundamentals/README.md)（1） · [LLM-AIOps 中文学习路线](topics/aiops/llm-aiops/README.md)（7） |
